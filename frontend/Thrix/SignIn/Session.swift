@@ -1,0 +1,177 @@
+import AuthenticationServices
+import Foundation
+import Observation
+
+/// Who is signed in on this phone, and the ways in and out.
+@MainActor @Observable
+final class Session {
+    /// The signed-in account, or nil when signed out.
+    var account: Account? { saved?.account }
+
+    /// The last sign-in method used on this phone, even after signing out.
+    private(set) var lastUsed: SignInMethod?
+
+    /// True when they were signed out because their session ran out.
+    private(set) var hasEnded = false
+
+    private var saved: SavedSession?
+    @ObservationIgnored private var codeSent: CodeSent?
+
+    private let cognito: Cognito
+    private let keychain: any SessionKeychain
+    private let settings: UserDefaults
+    private let folders: [URL]
+
+    /// An emailed code we're waiting for.
+    private struct CodeSent {
+        let email: String
+        /// Cognito's session string, or nil if the code is to confirm a new account.
+        let session: String?
+    }
+
+    /// `folders` are where the app saves things, all wiped on sign out.
+    init(
+        cognito: Cognito, keychain: any SessionKeychain, settings: UserDefaults, folders: [URL]
+    ) {
+        self.cognito = cognito
+        self.keychain = keychain
+        self.settings = settings
+        self.folders = folders
+        saved = keychain.load()
+        lastUsed = settings.string(forKey: Self.lastUsedKey).flatMap(SignInMethod.init)
+    }
+
+    private static let lastUsedKey = "lastUsedSignInMethod"
+
+    // MARK: Staying signed in
+
+    /// Checks the session is still good. Offline, they stay signed in.
+    func resume() async {
+        guard let current = saved else { return }
+        do {
+            let tokens = try await cognito.refresh(current.tokens)
+            // They may have signed out while we waited.
+            guard saved == current else { return }
+            save(SavedSession(account: current.account, tokens: tokens))
+        } catch let failure as Cognito.Failure where failure.name == "NotAuthorizedException" {
+            guard saved == current else { return }
+            forget()
+            hasEnded = true
+        } catch {
+            // Offline, or Cognito is having trouble. Try again next time.
+        }
+    }
+
+    /// Signs out right away, then tells Cognito in the background.
+    @discardableResult
+    func signOut() -> Task<Void, Never>? {
+        guard let ending = saved else { return nil }
+        forget()
+        for folder in folders { Self.empty(folder) }
+        return Task { [cognito] in try? await cognito.revoke(ending.tokens) }
+    }
+
+    private func signedIn(_ account: Account, _ tokens: Cognito.Tokens) {
+        save(SavedSession(account: account, tokens: tokens))
+        codeSent = nil
+        hasEnded = false
+        lastUsed = account.method
+        settings.set(account.method.rawValue, forKey: Self.lastUsedKey)
+    }
+
+    private func save(_ session: SavedSession) {
+        saved = session
+        keychain.save(session)
+    }
+
+    private func forget() {
+        saved = nil
+        codeSent = nil
+        keychain.clear()
+    }
+
+    private static func empty(_ folder: URL) {
+        let files = FileManager.default
+        let contents = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        for item in contents ?? [] { try? files.removeItem(at: item) }
+    }
+
+    // MARK: Google
+
+    /// Signs in with Google. `open` shows a web page and returns the link that ends it.
+    /// Does nothing if the person cancels.
+    func signInWithGoogle(open: (URL) async throws -> URL) async throws(SignInProblem) {
+        do {
+            // Otherwise they'd get a browser error page instead of our message.
+            try await cognito.checkReachable()
+            let visit = cognito.startGoogleVisit()
+            let reply = try await open(visit.url)
+            let (tokens, email) = try await cognito.finishGoogleVisit(visit, reply: reply)
+            signedIn(Account(method: .google, email: email), tokens)
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            return
+        } catch is URLError {
+            throw .offline
+        } catch {
+            throw .googleFailed
+        }
+    }
+
+    // MARK: Email
+
+    /// Emails a sign-in code, creating the account first if it's new.
+    func sendCode(to email: String) async throws(SignInProblem) {
+        let email = email.trimmingCharacters(in: .whitespaces).lowercased()
+        try await reportingProblems {
+            do {
+                try await cognito.signUp(email: email)
+                codeSent = CodeSent(email: email, session: nil)
+            } catch let failure as Cognito.Failure where failure.name == "UsernameExistsException" {
+                codeSent = try await sendCode(toExisting: email)
+            }
+        }
+    }
+
+    private func sendCode(toExisting email: String) async throws -> CodeSent {
+        do {
+            return CodeSent(email: email, session: try await cognito.sendCode(email: email))
+        } catch let failure as Cognito.Failure where failure.name == "UserNotConfirmedException" {
+            // They asked for a code before but never entered it.
+            try await cognito.resendSignUpCode(email: email)
+            return CodeSent(email: email, session: nil)
+        }
+    }
+
+    /// Signs in with the code that was emailed.
+    func signIn(code: String) async throws(SignInProblem) {
+        guard let codeSent else { throw .codeExpired }
+        try await reportingProblems {
+            let tokens = if let session = codeSent.session {
+                try await cognito.answerCode(email: codeSent.email, code: code, session: session)
+            } else {
+                try await cognito.confirmSignUp(email: codeSent.email, code: code)
+            }
+            signedIn(Account(method: .email, email: codeSent.email), tokens)
+        }
+    }
+
+    // MARK: Problems
+
+    /// Runs a step of signing in, turning errors into something we can tell the person.
+    private func reportingProblems(_ step: () async throws -> Void) async throws(SignInProblem) {
+        do {
+            try await step()
+        } catch is URLError {
+            throw .offline
+        } catch let failure as Cognito.Failure {
+            switch failure.name {
+            case "CodeMismatchException": throw .wrongCode
+            // Not authorized means Cognito has stopped waiting for this code.
+            case "ExpiredCodeException", "NotAuthorizedException": throw .codeExpired
+            default: throw .somethingElse
+            }
+        } catch {
+            throw .somethingElse
+        }
+    }
+}

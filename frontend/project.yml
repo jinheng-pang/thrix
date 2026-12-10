@@ -17,7 +17,26 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: DUR6576MZY
+        # No app icon yet.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         # Xcode builds Info.plist from these keys, so there is no plist file.
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        # The design bible only has a light theme.
+        INFOPLIST_KEY_UIUserInterfaceStyle: Light
         INFOPLIST_KEY_NSCameraUsageDescription: Take photos of your thrift finds to log them.
+    scheme:
+      testTargets:
+        - ThrixTests
+  ThrixTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - ThrixTests
+    dependencies:
+      - target: Thrix
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.thrix.app.tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
