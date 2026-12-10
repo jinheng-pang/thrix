@@ -58,3 +58,17 @@ npm run typecheck && npm test && npm run synth
 - **AI:** a cheap vision model on Bedrock for the photo check; Gemini Nano Banana 2.1 for Prettify
 
 Prettify is about 90% of running cost, so it has a hard cap per user. The Gemini API key stays in SSM Parameter Store, never in the app.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues (`jinheng-pang/thrix`, public). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels, unchanged. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
