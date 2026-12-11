@@ -6,7 +6,7 @@ struct MainView: View {
 
     @State private var collection: ItemCollection
     @State private var tab = Tab.collection
-    @State private var jumpsToTop = 0
+    @State private var jumpToTopCount = 0
     @State private var openItems: [Item] = []
     @State private var isLogging = false
 
@@ -20,7 +20,7 @@ struct MainView: View {
             // Both stay loaded, so each tab keeps its place.
             ZStack {
                 CollectionView(
-                    collection: collection, jumpsToTop: jumpsToTop,
+                    collection: collection, jumpToTopCount: jumpToTopCount,
                     onLogItem: { isLogging = true }, onOpen: { openItems = [$0] }
                 )
                 .modifier(Shown(tab == .collection))
@@ -51,7 +51,7 @@ struct MainView: View {
     }
 
     private func select(_ tapped: Tab) {
-        if tapped == .collection, tab == .collection { jumpsToTop += 1 }
+        if tapped == .collection, tab == .collection { jumpToTopCount += 1 }
         tab = tapped
     }
 }

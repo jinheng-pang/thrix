@@ -21,6 +21,27 @@ enum ZoomLevel: Int, CaseIterable {
         case .five: nil
         }
     }
+
+    var style: TileStyle {
+        switch self {
+        case .one:
+            TileStyle(gap: 14, cornerRadius: 28, frameWidth: 4, badgeSize: 36, badgeInset: 12)
+        case .three:
+            TileStyle(gap: 8, cornerRadius: 18, frameWidth: 3, badgeSize: 28, badgeInset: 6)
+        case .five:
+            TileStyle(gap: 5, cornerRadius: 12, frameWidth: 2, badgeSize: 22, badgeInset: 3)
+        }
+    }
+}
+
+/// How photos look at one zoom level.
+struct TileStyle {
+    /// Between one photo and the next.
+    let gap: CGFloat
+    let cornerRadius: CGFloat
+    let frameWidth: CGFloat
+    let badgeSize: CGFloat
+    let badgeInset: CGFloat
 }
 
 /// How far in the collection is zoomed, which is between two levels during a pinch.
@@ -54,10 +75,11 @@ struct Zoom: Equatable {
 
 /// What's being pinched. It stays under the fingers while the grid zooms around it.
 struct PinchAnchor {
-    let item: Int
-    /// Where in that item's photo, as a fraction of its size.
+    /// Which photo in the grid.
+    let index: Int
+    /// Where in that photo, as a fraction of its size.
     let fraction: CGPoint
-    /// Where on the screen.
+    /// Where that is on the screen.
     var point: CGPoint
 }
 
@@ -69,17 +91,20 @@ struct PhotoGridGeometry: Equatable {
     var top: CGFloat = 0
     var bottom: CGFloat = 0
 
-    private static let margin: CGFloat = 20
+    /// Either side of the grid.
+    static let margin: CGFloat = 20
+    /// Width over height.
+    static let photoShape: CGFloat = 4 / 5
 
     // MARK: At one level
 
     func tileWidth(_ level: ZoomLevel) -> CGFloat {
-        let gaps = Self.gap(level) * CGFloat(level.columns - 1)
+        let gaps = level.style.gap * CGFloat(level.columns - 1)
         return max(1, (screen.width - 2 * Self.margin - gaps) / CGFloat(level.columns))
     }
 
     func frame(_ index: Int, _ level: ZoomLevel) -> CGRect {
-        let tileWidth = tileWidth(level), tileHeight = tileWidth * 5 / 4, gap = Self.gap(level)
+        let tileWidth = tileWidth(level), tileHeight = tileWidth / Self.photoShape, gap = level.style.gap
         return CGRect(
             x: Self.margin + CGFloat(index % level.columns) * (tileWidth + gap),
             y: top + CGFloat(index / level.columns) * (tileHeight + gap),
@@ -90,24 +115,41 @@ struct PhotoGridGeometry: Equatable {
         (count > 0 ? frame(count - 1, level).maxY : top) + bottom
     }
 
-    private static func gap(_ level: ZoomLevel) -> CGFloat {
-        switch level {
-        case .one: 14
-        case .three: 8
-        case .five: 5
-        }
-    }
-
     // MARK: While zooming
 
     /// The zoom that makes photos this wide, stopping at the closest and furthest levels.
     func zoom(tileWidth target: CGFloat) -> Zoom {
-        if target >= tileWidth(.one) { return Zoom(.one) }
-        if target <= tileWidth(.five) { return Zoom(.five) }
-        let closer: ZoomLevel = target >= tileWidth(.three) ? .one : .three
-        let further: ZoomLevel = closer == .one ? .three : .five
+        guard let further = ZoomLevel.allCases.first(where: { tileWidth($0) < target })
+        else { return Zoom(.five) }
+        guard let closer = further.closer else { return Zoom(.one) }
         let progress = (tileWidth(closer) - target) / (tileWidth(closer) - tileWidth(further))
         return Zoom(from: closer, to: further, progress: progress)
+    }
+
+    /// Pinching here on the screen, which holds on to the nearest photo.
+    func anchor(at point: CGPoint, scrolled: CGFloat, _ level: ZoomLevel) -> PinchAnchor? {
+        let inGrid = CGPoint(x: point.x, y: point.y + scrolled)
+        func distance(_ index: Int) -> CGFloat {
+            let photo = frame(index, level)
+            return hypot(photo.midX - inGrid.x, photo.midY - inGrid.y)
+        }
+        guard let nearest = (0..<count).min(by: { distance($0) < distance($1) })
+        else { return nil }
+        let photo = frame(nearest, level)
+        return PinchAnchor(
+            index: nearest,
+            fraction: CGPoint(
+                x: (inGrid.x - photo.minX) / photo.width,
+                y: (inGrid.y - photo.minY) / photo.height),
+            point: point)
+    }
+
+    /// Pinching the middle of this photo.
+    func anchor(on index: Int, scrolled: CGFloat, _ level: ZoomLevel) -> PinchAnchor {
+        let photo = frame(index, level)
+        return PinchAnchor(
+            index: index, fraction: CGPoint(x: 0.5, y: 0.5),
+            point: CGPoint(x: photo.midX, y: photo.midY - scrolled))
     }
 
     /// How far to scroll so the anchor stays put.
@@ -137,7 +179,7 @@ struct PhotoGridGeometry: Equatable {
 
     /// The anchor's place in the grid for `level`.
     private func point(_ anchor: PinchAnchor, _ level: ZoomLevel) -> CGPoint {
-        let frame = frame(anchor.item, level)
+        let frame = frame(anchor.index, level)
         return CGPoint(
             x: frame.minX + anchor.fraction.x * frame.width,
             y: frame.minY + anchor.fraction.y * frame.height)

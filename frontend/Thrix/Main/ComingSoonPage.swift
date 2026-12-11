@@ -6,10 +6,7 @@ struct ComingSoonPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.display)
-                .kerning(-0.6)
-                .accessibilityAddTraits(.isHeader)
+            DisplayHeading(title)
             Text("Coming soon.")
                 .font(.body15)
                 .foregroundStyle(Color.muted)

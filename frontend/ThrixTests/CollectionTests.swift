@@ -65,7 +65,7 @@ struct ZoomTests {
         // Mid-collection, at 3 columns, pinching the middle of photo 31.
         let start = geometry.frame(31, .three)
         let anchor = PinchAnchor(
-            item: 31, fraction: CGPoint(x: 0.5, y: 0.5), point: CGPoint(x: start.midX, y: 400))
+            index: 31, fraction: CGPoint(x: 0.5, y: 0.5), point: CGPoint(x: start.midX, y: 400))
         let zoom = geometry.zoom(tileWidth: tileWidth)
 
         // Whichever of the two grids they mostly see.
@@ -81,7 +81,7 @@ struct ZoomTests {
     func lineUpWithTheScreenOnceZoomed(_ level: ZoomLevel) {
         // Pinching near the top, where the grid can't scroll far enough to stay put.
         let anchor = PinchAnchor(
-            item: 2, fraction: CGPoint(x: 0.2, y: 0.9), point: CGPoint(x: 280, y: 700))
+            index: 2, fraction: CGPoint(x: 0.2, y: 0.9), point: CGPoint(x: 280, y: 700))
 
         for index in [0, 2, 40] {
             let zoomed = geometry.frame(index, level, Zoom(level), anchor)

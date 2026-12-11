@@ -51,10 +51,10 @@ final class PhotoTile: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let radius = zoom.blend { [.one: 28, .three: 18, .five: 12][$0]! }
-        let frameWidth = zoom.blend { [.one: 4, .three: 3, .five: 2][$0]! }
-        let badgeSize = zoom.blend { [.one: 36, .three: 28, .five: 22][$0]! }
-        let badgeInset = zoom.blend { [.one: 12, .three: 6, .five: 3][$0]! }
+        let radius = zoom.blend(\.style.cornerRadius)
+        let frameWidth = zoom.blend(\.style.frameWidth)
+        let badgeSize = zoom.blend(\.style.badgeSize)
+        let badgeInset = zoom.blend(\.style.badgeInset)
 
         contentView.frame = bounds
         contentView.layer.cornerRadius = radius

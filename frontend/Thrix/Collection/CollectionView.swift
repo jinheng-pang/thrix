@@ -3,7 +3,7 @@ import SwiftUI
 struct CollectionView: View {
     let collection: ItemCollection
     /// Goes up each time the grid should jump to the top.
-    let jumpsToTop: Int
+    let jumpToTopCount: Int
     let onLogItem: () -> Void
     let onOpen: (Item) -> Void
 
@@ -13,7 +13,7 @@ struct CollectionView: View {
             case .loading: LoadingCollection()
             case .loaded([]): EmptyCollection(onLogItem: onLogItem)
             case .loaded(let items):
-                FullCollection(items: items, jumpsToTop: jumpsToTop, onOpen: onOpen)
+                FullCollection(items: items, jumpToTopCount: jumpToTopCount, onOpen: onOpen)
             case .failed: FailedCollection { Task { await collection.load() } }
             }
         }
@@ -27,10 +27,7 @@ private struct CollectionTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("My collection")
-                .font(.display)
-                .kerning(-0.6)
-                .accessibilityAddTraits(.isHeader)
+            DisplayHeading("My collection")
             if let subtitle {
                 Text(subtitle)
                     .font(.small)
@@ -43,7 +40,7 @@ private struct CollectionTitle: View {
 
 private struct FullCollection: View {
     let items: [Item]
-    let jumpsToTop: Int
+    let jumpToTopCount: Int
     let onOpen: (Item) -> Void
 
     @AppStorage("collectionZoom") private var level = ZoomLevel.three
@@ -60,7 +57,7 @@ private struct FullCollection: View {
                     top: safe.top + titleHeight + monthHeight + 28,
                     bottom: safe.bottom + 14,
                     topCover: safe.top + monthHeight + 8,
-                    jumpsToTop: jumpsToTop, onTap: onOpen
+                    jumpToTopCount: jumpToTopCount, onTap: onOpen
                 )
                 .ignoresSafeArea()
 
@@ -113,21 +110,27 @@ private struct FullCollection: View {
 }
 
 private struct LoadingCollection: View {
+    private let columns = ZoomLevel.three.columns
+    private let style = ZoomLevel.three.style
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             CollectionTitle(subtitle: "Loading…")
-            LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 3), spacing: 8) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(spacing: style.gap), count: columns),
+                spacing: style.gap
+            ) {
                 ForEach(0..<15, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 15)
+                    RoundedRectangle(cornerRadius: style.cornerRadius - style.frameWidth)
                         .fill(Color.blank)
-                        .padding(3)
-                        .background(.white, in: .rect(cornerRadius: 18))
-                        .aspectRatio(4 / 5, contentMode: .fit)
+                        .padding(style.frameWidth)
+                        .background(.white, in: .rect(cornerRadius: style.cornerRadius))
+                        .aspectRatio(PhotoGridGeometry.photoShape, contentMode: .fit)
                 }
             }
             .accessibilityHidden(true)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, PhotoGridGeometry.margin)
         // Rows that don't fit run off the bottom of the screen.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
