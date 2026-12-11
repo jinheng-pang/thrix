@@ -19,9 +19,7 @@ struct LegalPageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(page.title)
-                .font(.display)
-                .accessibilityAddTraits(.isHeader)
+            DisplayHeading(page.title)
             Text("This page is on its way. It'll be here before Thrix launches.")
                 .font(.body15)
                 .foregroundStyle(Color.muted)

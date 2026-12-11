@@ -27,7 +27,6 @@ extension Font {
     }
 
     static let display = manrope(30, .semibold)
-    static let cardTitle = manrope(18, .semibold)
     static let button = manrope(17, .bold)
     static let body15 = manrope(15, .medium)
     static let label = manrope(15, .bold)
@@ -82,6 +81,20 @@ struct IconButtonStyle: ButtonStyle {
             .background(.white, in: .circle)
             .overlay(Circle().strokeBorder(.black.opacity(0.06)))
             .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// The big heading at the top of a screen.
+struct DisplayHeading: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.display)
+            .kerning(-0.6)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

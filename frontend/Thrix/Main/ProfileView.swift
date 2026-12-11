@@ -9,10 +9,7 @@ struct ProfileView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Profile")
-                    .font(.display)
-                    .kerning(-0.6)
-                    .accessibilityAddTraits(.isHeader)
+                DisplayHeading("Profile")
                 who
                 legal
                 Button("Sign out") { session.signOut() }
@@ -27,18 +24,13 @@ struct ProfileView: View {
 
     private var who: some View {
         HStack(spacing: 14) {
-            Group {
-                switch account.method {
-                case .google: Image("Google").resizable().frame(width: 20, height: 20)
-                case .email: Image(systemName: "envelope").font(.system(size: 18, weight: .medium))
-                }
-            }
+            SignInMethodIcon(method: account.method)
             .frame(width: 46, height: 46)
             .background(Color.paper, in: .circle)
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(account.method == .google ? "Signed in with Google" : "Signed in with email")
+                Text(account.method.signedInText)
                     .font(.label)
                 Text(account.email)
                     .font(.small)

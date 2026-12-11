@@ -16,7 +16,7 @@ import {
 } from "aws-cdk-lib/aws-cognito";
 import { Policy, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Runtime } from "aws-cdk-lib/aws-lambda";
-import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
+import { NodejsFunction, type NodejsFunctionProps } from "aws-cdk-lib/aws-lambda-nodejs";
 import type { Construct } from "constructs";
 
 export class ThrixStack extends Stack {
@@ -56,7 +56,11 @@ export class ThrixStack extends Stack {
       description: "The client ID of the Google sign-in key.",
     });
 
-    const removePassword = this.handler("RemovePassword", "remove-password");
+    const removePassword = this.handler("RemovePassword", "remove-password", {
+      // Cognito waits 5 seconds. More memory also means a faster start.
+      timeout: Duration.seconds(5),
+      memorySize: 256,
+    });
     const pool = new UserPool(this, "Accounts", {
       featurePlan: FeaturePlan.ESSENTIALS,
       selfSignUpEnabled: true,
@@ -68,7 +72,7 @@ export class ThrixStack extends Stack {
       // Cognito insists on allowing passwords here; RemovePassword makes them useless.
       signInPolicy: { allowedFirstAuthFactors: { password: true, emailOtp: true } },
       accountRecovery: AccountRecovery.NONE,
-      lambdaTriggers: { postConfirmation: removePassword },
+      lambdaTriggers: { postConfirmation: removePassword, postAuthentication: removePassword },
     });
     // A separate policy, because the function's own one would depend on the pool in a loop.
     new Policy(this, "RemovePasswordPolicy", {
@@ -105,10 +109,10 @@ export class ThrixStack extends Stack {
       generateSecret: false,
       authFlows: { user: true },
       refreshTokenValidity: Duration.days(365),
-      supportedIdentityProviders: [
-        UserPoolClientIdentityProvider.COGNITO,
-        UserPoolClientIdentityProvider.GOOGLE,
-      ],
+      // How long there is to enter a code. 15 minutes is the most Cognito allows.
+      authSessionValidity: Duration.minutes(15),
+      // Leaves out Cognito, whose own web page asks for a password. Email codes still work.
+      supportedIdentityProviders: [UserPoolClientIdentityProvider.GOOGLE],
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [OAuthScope.OPENID, OAuthScope.EMAIL],
@@ -123,10 +127,15 @@ export class ThrixStack extends Stack {
   }
 
   /** A Lambda function for the handler in `src`, e.g. "Me" runs `src/me.ts`. */
-  private handler(id: string, file = id.toLowerCase()): NodejsFunction {
+  private handler(
+    id: string,
+    file = id.toLowerCase(),
+    options?: NodejsFunctionProps,
+  ): NodejsFunction {
     return new NodejsFunction(this, id, {
       entry: join(import.meta.dirname, `../src/${file}.ts`),
       runtime: Runtime.NODEJS_26_X,
+      ...options,
     });
   }
 }

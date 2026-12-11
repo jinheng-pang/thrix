@@ -21,7 +21,7 @@ struct EmailSignInTests {
     }
 
     @Test func returningPersonFollowsTheSameSteps() async throws {
-        server.confirmedEmails = ["mia@example.com": true]
+        server.accounts = ["mia@example.com": true]
 
         try await session.sendCode(to: "mia@example.com")
         try await session.signIn(code: FakeCognito.rightCode)
@@ -30,7 +30,7 @@ struct EmailSignInTests {
     }
 
     @Test func someoneWhoNeverEnteredTheirFirstCodeCanGetAnother() async throws {
-        server.confirmedEmails = ["mia@example.com": false]
+        server.accounts = ["mia@example.com": false]
 
         try await session.sendCode(to: "mia@example.com")
         try await session.signIn(code: FakeCognito.rightCode)
@@ -39,7 +39,7 @@ struct EmailSignInTests {
     }
 
     @Test func spacesAndCapitalsInTheEmailDontMatter() async throws {
-        server.confirmedEmails = ["mia@example.com": true]
+        server.accounts = ["mia@example.com": true]
 
         try await session.sendCode(to: " Mia@Example.com ")
         try await session.signIn(code: FakeCognito.rightCode)
@@ -49,7 +49,7 @@ struct EmailSignInTests {
 
     @Test(arguments: [true, false])
     func wrongCodeCanBeCorrected(returning: Bool) async throws {
-        if returning { server.confirmedEmails = ["mia@example.com": true] }
+        if returning { server.accounts = ["mia@example.com": true] }
         try await session.sendCode(to: "mia@example.com")
 
         let problem = await #expect(throws: SignInProblem.self) {
@@ -64,7 +64,7 @@ struct EmailSignInTests {
 
     @Test(arguments: [true, false])
     func expiredCodeCanBeReplaced(returning: Bool) async throws {
-        if returning { server.confirmedEmails = ["mia@example.com": true] }
+        if returning { server.accounts = ["mia@example.com": true] }
         try await session.sendCode(to: "mia@example.com")
         server.codesHaveExpired = true
 
@@ -79,7 +79,7 @@ struct EmailSignInTests {
     }
 
     @Test func aCodeLeftTooLongHasExpired() async throws {
-        server.confirmedEmails = ["mia@example.com": true]
+        server.accounts = ["mia@example.com": true]
         try await session.sendCode(to: "mia@example.com")
         server.signInTimedOut = true
 
@@ -87,6 +87,15 @@ struct EmailSignInTests {
             try await session.signIn(code: FakeCognito.rightCode)
         }
         #expect(problem?.message == "That code has expired.")
+    }
+
+    @Test func beingRefusedACodeIsntAnExpiredCode() async throws {
+        server.refusesToSendCodes = true
+
+        let problem = await #expect(throws: SignInProblem.self) {
+            try await session.sendCode(to: "mia@example.com")
+        }
+        #expect(problem?.message == "Something went wrong. Try again.")
     }
 
     @Test func sendingACodeNeedsTheInternet() async throws {

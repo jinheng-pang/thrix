@@ -49,11 +49,22 @@ describe("Accounts", () => {
   });
 
   test("can't be reached with a password", () => {
-    // Cognito can't turn passwords off, so one set at sign-up is replaced at confirmation.
+    // Cognito can't turn passwords off, so any that gets set is replaced, both when an
+    // email is confirmed and at sign-in, because a sign-in code can confirm an email too.
     template.hasResourceProperties("AWS::Cognito::UserPool", {
-      LambdaConfig: { PostConfirmation: Match.anyValue() },
+      LambdaConfig: { PostConfirmation: Match.anyValue(), PostAuthentication: Match.anyValue() },
       AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "admin_only", Priority: 1 }] },
     });
+  });
+
+  test("don't get AWS's own sign-in page, which asks for a password", () => {
+    template.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+      SupportedIdentityProviders: ["Google"],
+    });
+  });
+
+  test("have as long as Cognito allows to enter a code", () => {
+    template.hasResourceProperties("AWS::Cognito::UserPoolClient", { AuthSessionValidity: 15 });
   });
 
   test("get their codes from the sender address set at deploy", () => {
@@ -79,7 +90,6 @@ describe("Accounts", () => {
       AttributeMapping: { email: "email" },
     });
     template.hasResourceProperties("AWS::Cognito::UserPoolClient", {
-      SupportedIdentityProviders: Match.arrayWith(["Google"]),
       AllowedOAuthFlows: ["code"],
       CallbackURLs: ["com.thrix.app://signed-in"],
       GenerateSecret: false,

@@ -46,7 +46,10 @@ struct StayingSignedInTests {
 
         #expect(session.account == nil)
         #expect(session.hasEnded)
-        #expect(phone.launchApp().account == nil)
+
+        let nextTime = phone.launchApp()
+        #expect(nextTime.account == nil)
+        #expect(nextTime.hasEnded)
     }
 
     @Test func signingInAgainClearsTheReminder() async throws {
@@ -58,6 +61,7 @@ struct StayingSignedInTests {
         try await session.signIn(code: FakeCognito.rightCode)
 
         #expect(!session.hasEnded)
+        #expect(!phone.launchApp().hasEnded)
     }
 
     @Test func rememberingTheLastMethodUsed() async throws {

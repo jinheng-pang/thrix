@@ -35,8 +35,10 @@ struct EnterEmailView: View {
         } buttons: {
             Button(action: sendCode) { BusyLabel("Send code", isBusy: isBusy) }
                 .buttonStyle(MainButtonStyle())
-                .disabled(!looksLikeEmail || isBusy)
+                .disabled(!looksLikeEmail)
         }
+        // Back included, so the code can't turn up after they've left.
+        .disabled(isBusy)
         .onAppear { isFocused = true }
         .onChange(of: email) { problem = nil }
     }
@@ -55,6 +57,7 @@ struct EnterEmailView: View {
                 onCodeSent(email)
             } catch {
                 problem = error
+                isFocused = true
             }
             isBusy = false
         }
@@ -148,10 +151,7 @@ private struct EmailStepLayout<Subtitle: View, Field: View, Buttons: View>: View
                 Button("Back", systemImage: "chevron.left") { dismiss() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(IconButtonStyle())
-                Text(title)
-                    .font(.display)
-                    .kerning(-0.6)
-                    .accessibilityAddTraits(.isHeader)
+                DisplayHeading(title)
                     .padding(.top, 22)
                 subtitle
                     .font(.body15)

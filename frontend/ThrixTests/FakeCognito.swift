@@ -13,6 +13,9 @@ final class FakeCognito {
     /// Cognito only waits so long for a code, however long the code itself lasts.
     var signInTimedOut = false
 
+    /// As when an account has been disabled.
+    var refusesToSendCodes = false
+
     /// A refresh token lasts a year, or until it's revoked by signing out.
     var refreshTokenIsValid = true
 
@@ -20,7 +23,7 @@ final class FakeCognito {
     var beforeAnswering: (() -> Void)?
 
     /// Emails that have an account, and whether their first code was ever entered.
-    var confirmedEmails: [String: Bool] = [:]
+    var accounts: [String: Bool] = [:]
 
     /// Who picked an account on Google's page, and the PKCE challenge the app sent there.
     private var googleVisit: (email: String, challenge: String)?
@@ -79,8 +82,9 @@ final class FakeCognito {
 
         switch action {
         case "SignUp":
-            if confirmedEmails[email] != nil { return error("UsernameExistsException") }
-            confirmedEmails[email] = false
+            if refusesToSendCodes { return error("NotAuthorizedException") }
+            if accounts[email] != nil { return error("UsernameExistsException") }
+            accounts[email] = false
             return (200, ["UserConfirmed": false])
 
         case "ResendConfirmationCode":
@@ -89,7 +93,7 @@ final class FakeCognito {
 
         case "ConfirmSignUp":
             if let problem = check(body["ConfirmationCode"] as? String) { return problem }
-            confirmedEmails[email] = true
+            accounts[email] = true
             return (200, ["Session": "just-confirmed"])
 
         case "InitiateAuth" where body["AuthFlow"] as? String == "REFRESH_TOKEN_AUTH":
@@ -106,7 +110,7 @@ final class FakeCognito {
             return signedIn(email)
 
         case "InitiateAuth":
-            if confirmedEmails[email] != true { return error("UserNotConfirmedException") }
+            if accounts[email] != true { return error("UserNotConfirmedException") }
             codesHaveExpired = false
             return (200, ["ChallengeName": "EMAIL_OTP", "Session": "code-sent"])
 

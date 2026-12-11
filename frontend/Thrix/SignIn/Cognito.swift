@@ -5,9 +5,20 @@ import Foundation
 struct Cognito: Sendable {
     typealias Send = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    /// Cognito said no. `name` is its own error name, such as "CodeMismatchException".
-    struct Failure: Error {
-        let name: String
+    /// Ways Cognito says no, by its own names for them.
+    enum Failure: String, Error {
+        case accountExists = "UsernameExistsException"
+        case accountNotConfirmed = "UserNotConfirmedException"
+        case wrongCode = "CodeMismatchException"
+        case codeExpired = "ExpiredCodeException"
+        case notAuthorized = "NotAuthorizedException"
+        /// They pressed Cancel on Google's own page.
+        case googleCancelled = "access_denied"
+        case other
+
+        init(name: String?) {
+            self = name.flatMap(Self.init(rawValue:)) ?? .other
+        }
     }
 
     struct Tokens: Codable, Equatable {
@@ -37,7 +48,7 @@ struct Cognito: Sendable {
 
         func tokens() throws -> Tokens {
             guard let result, let refresh = result.refreshToken else {
-                throw Failure(name: "NoTokens")
+                throw Failure.other
             }
             return Tokens(access: result.accessToken, refresh: refresh)
         }
@@ -90,7 +101,7 @@ struct Cognito: Sendable {
         let items = URLComponents(url: reply, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         guard let code = value("code"), value("state") == visit.state else {
-            throw Failure(name: value("error") ?? "BadGoogleReply")
+            throw Failure(name: value("error"))
         }
 
         var form = URLComponents()
@@ -110,7 +121,7 @@ struct Cognito: Sendable {
 
         let (data, response) = try await send(request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw Failure(name: "GoogleCodeRefused")
+            throw Failure.other
         }
         struct TokenReply: Decodable { let id_token, access_token, refresh_token: String }
         let tokens = try JSONDecoder().decode(TokenReply.self, from: data)
@@ -125,7 +136,7 @@ struct Cognito: Sendable {
         struct Claims: Decodable { let email: String }
         let parts = token.components(separatedBy: ".")
         guard parts.count == 3, let payload = Data(base64URL: parts[1]) else {
-            throw Failure(name: "BadIDToken")
+            throw Failure.other
         }
         return try JSONDecoder().decode(Claims.self, from: payload).email
     }
@@ -171,7 +182,7 @@ struct Cognito: Sendable {
             "AuthParameters": ["USERNAME": email, "PREFERRED_CHALLENGE": "EMAIL_OTP"],
         ])
         guard reply.challenge == "EMAIL_OTP", let session = reply.session else {
-            throw Failure(name: "NoCodeSent")
+            throw Failure.other
         }
         return session
     }
@@ -186,13 +197,13 @@ struct Cognito: Sendable {
 
     // MARK: Staying signed in
 
-    /// Gets a new access token. Throws "NotAuthorizedException" once the session is over.
+    /// Gets a new access token. Throws `notAuthorized` once the session is over.
     func refresh(_ tokens: Tokens) async throws -> Tokens {
         let reply = try await call("InitiateAuth", [
             "AuthFlow": "REFRESH_TOKEN_AUTH",
             "AuthParameters": ["REFRESH_TOKEN": tokens.refresh],
         ])
-        guard let result = reply.result else { throw Failure(name: "NoTokens") }
+        guard let result = reply.result else { throw Failure.other }
         return Tokens(
             access: result.accessToken, refresh: result.refreshToken ?? tokens.refresh)
     }
@@ -219,7 +230,7 @@ struct Cognito: Sendable {
             struct ErrorReply: Decodable { let __type: String }
             let name = try? JSONDecoder().decode(ErrorReply.self, from: data).__type
             // The name can come with a prefix, as in "com.amazonaws.cognito#Name".
-            throw Failure(name: name?.components(separatedBy: "#").last ?? "Unknown")
+            throw Failure(name: name?.components(separatedBy: "#").last)
         }
         return try JSONDecoder().decode(Reply.self, from: data)
     }

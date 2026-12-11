@@ -27,6 +27,14 @@ struct GoogleSignInTests {
         #expect(session.account == nil)
     }
 
+    @Test func cancellingOnGooglesOwnPageDoesNothing() async throws {
+        try await session.signInWithGoogle { _ in
+            URL(string: "com.thrix.app://signed-in?error=access_denied")!
+        }
+
+        #expect(session.account == nil)
+    }
+
     @Test(arguments: ["error=server_error", "code=not-a-real-code", "code=google-code&state=forged"])
     func googleFailing(callback: String) async throws {
         let problem = await #expect(throws: SignInProblem.self) {

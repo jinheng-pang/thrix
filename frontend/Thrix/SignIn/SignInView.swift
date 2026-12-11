@@ -68,7 +68,7 @@ struct SignInView: View {
         } else {
             VStack(spacing: 4) {
                 if session.hasEnded { Text("Please sign in again.").foregroundStyle(Color.ink) }
-                if let method = session.lastUsed { Text("Last used: \(method.name)") }
+                if let method = session.lastUsed { Text(method.lastUsedText) }
             }
             .font(.manrope(13, .semibold))
             .foregroundStyle(Color.muted)
@@ -82,7 +82,7 @@ struct SignInView: View {
                     ProgressView().accessibilityLabel("Signing in with Google")
                 } else {
                     HStack(spacing: 10) {
-                        Image("Google").resizable().frame(width: 20, height: 20)
+                        SignInMethodIcon(method: .google)
                         Text("Continue with Google")
                     }
                 }
@@ -92,7 +92,7 @@ struct SignInView: View {
                 path.append(.enterEmail)
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "envelope")
+                    SignInMethodIcon(method: .email)
                     Text("Continue with email")
                 }
             }
@@ -137,16 +137,6 @@ struct SignInView: View {
                 problem = error
             }
             isBusy = false
-        }
-    }
-}
-
-extension SignInMethod {
-    /// As shown to people, at the start of a label.
-    var name: String {
-        switch self {
-        case .google: "Google"
-        case .email: "Email"
         }
     }
 }

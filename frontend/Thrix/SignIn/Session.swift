@@ -12,7 +12,9 @@ final class Session {
     private(set) var lastUsed: SignInMethod?
 
     /// True when they were signed out because their session ran out.
-    private(set) var hasEnded = false
+    private(set) var hasEnded: Bool {
+        didSet { settings.set(hasEnded, forKey: Self.hasEndedKey) }
+    }
 
     private var saved: SavedSession?
     @ObservationIgnored private var codeSent: CodeSent?
@@ -39,9 +41,11 @@ final class Session {
         self.folders = folders
         saved = keychain.load()
         lastUsed = settings.string(forKey: Self.lastUsedKey).flatMap(SignInMethod.init)
+        hasEnded = settings.bool(forKey: Self.hasEndedKey)
     }
 
     private static let lastUsedKey = "lastUsedSignInMethod"
+    private static let hasEndedKey = "sessionHasEnded"
 
     // MARK: Staying signed in
 
@@ -53,7 +57,7 @@ final class Session {
             // They may have signed out while we waited.
             guard saved == current else { return }
             save(SavedSession(account: current.account, tokens: tokens))
-        } catch let failure as Cognito.Failure where failure.name == "NotAuthorizedException" {
+        } catch Cognito.Failure.notAuthorized {
             guard saved == current else { return }
             forget()
             hasEnded = true
@@ -110,6 +114,8 @@ final class Session {
             signedIn(Account(method: .google, email: email), tokens)
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             return
+        } catch Cognito.Failure.googleCancelled {
+            return
         } catch is URLError {
             throw .offline
         } catch {
@@ -126,7 +132,7 @@ final class Session {
             do {
                 try await cognito.signUp(email: email)
                 codeSent = CodeSent(email: email, session: nil)
-            } catch let failure as Cognito.Failure where failure.name == "UsernameExistsException" {
+            } catch Cognito.Failure.accountExists {
                 codeSent = try await sendCode(toExisting: email)
             }
         }
@@ -135,7 +141,7 @@ final class Session {
     private func sendCode(toExisting email: String) async throws -> CodeSent {
         do {
             return CodeSent(email: email, session: try await cognito.sendCode(email: email))
-        } catch let failure as Cognito.Failure where failure.name == "UserNotConfirmedException" {
+        } catch Cognito.Failure.accountNotConfirmed {
             // They asked for a code before but never entered it.
             try await cognito.resendSignUpCode(email: email)
             return CodeSent(email: email, session: nil)
@@ -146,12 +152,23 @@ final class Session {
     func signIn(code: String) async throws(SignInProblem) {
         guard let codeSent else { throw .codeExpired }
         try await reportingProblems {
-            let tokens = if let session = codeSent.session {
-                try await cognito.answerCode(email: codeSent.email, code: code, session: session)
-            } else {
-                try await cognito.confirmSignUp(email: codeSent.email, code: code)
-            }
+            let tokens = try await answer(codeSent, with: code)
             signedIn(Account(method: .email, email: codeSent.email), tokens)
+        }
+    }
+
+    private func answer(_ codeSent: CodeSent, with code: String) async throws -> Cognito.Tokens {
+        do {
+            if let session = codeSent.session {
+                return try await cognito.answerCode(
+                    email: codeSent.email, code: code, session: session)
+            }
+            return try await cognito.confirmSignUp(email: codeSent.email, code: code)
+        } catch Cognito.Failure.wrongCode {
+            throw SignInProblem.wrongCode
+        } catch Cognito.Failure.codeExpired, Cognito.Failure.notAuthorized {
+            // Not authorized means Cognito has stopped waiting for this code.
+            throw SignInProblem.codeExpired
         }
     }
 
@@ -163,13 +180,8 @@ final class Session {
             try await step()
         } catch is URLError {
             throw .offline
-        } catch let failure as Cognito.Failure {
-            switch failure.name {
-            case "CodeMismatchException": throw .wrongCode
-            // Not authorized means Cognito has stopped waiting for this code.
-            case "ExpiredCodeException", "NotAuthorizedException": throw .codeExpired
-            default: throw .somethingElse
-            }
+        } catch let problem as SignInProblem {
+            throw problem
         } catch {
             throw .somethingElse
         }
