@@ -104,3 +104,72 @@ describe("Accounts", () => {
     });
   });
 });
+
+describe("Prettify", () => {
+  test("has its two routes", () => {
+    template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: "POST /prettify" });
+    template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: "GET /prettify/{id}" });
+  });
+
+  test("keeps photos where the public can't read them", () => {
+    template.hasResourceProperties("AWS::S3::Bucket", {
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+    });
+  });
+
+  test("keeps photos and jobs even if the stack is deleted", () => {
+    template.allResources("AWS::S3::Bucket", { DeletionPolicy: "Retain" });
+    template.allResources("AWS::DynamoDB::Table", { DeletionPolicy: "Retain" });
+  });
+
+  test("starts when an original arrives, but not when a result is saved", () => {
+    template.hasResourceProperties("Custom::S3BucketNotifications", {
+      NotificationConfiguration: {
+        QueueConfigurations: [
+          {
+            Events: ["s3:ObjectCreated:*"],
+            Filter: { Key: { FilterRules: [{ Name: "prefix", Value: "originals/" }] } },
+          },
+        ],
+      },
+    });
+  });
+
+  test("gives up on a queue message after 3 tries", () => {
+    template.hasResourceProperties("AWS::SQS::Queue", {
+      RedrivePolicy: { maxReceiveCount: 3 },
+    });
+  });
+
+  test("allows 20 a month per account and 100 a day in total", () => {
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: { Variables: { MONTH_CAP: "20", DAY_CAP: "100" } },
+    });
+  });
+
+  test("uses Nano Banana 3", () => {
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: { Variables: { GEMINI_MODEL: "gemini-nano-banana-3" } },
+    });
+  });
+
+  test("looks for jobs that have taken too long every 5 minutes", () => {
+    template.hasResourceProperties("AWS::Events::Rule", { ScheduleExpression: "rate(5 minutes)" });
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      GlobalSecondaryIndexes: [
+        {
+          IndexName: "unfinished",
+          KeySchema: [
+            { AttributeName: "unfinished", KeyType: "HASH" },
+            { AttributeName: "deadline", KeyType: "RANGE" },
+          ],
+        },
+      ],
+    });
+  });
+});

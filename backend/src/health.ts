@@ -1,9 +1,5 @@
-import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { json } from "./http";
 
-export async function handler(): Promise<APIGatewayProxyStructuredResultV2> {
-  return {
-    statusCode: 200,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ok: true }),
-  };
+export async function handler() {
+  return json(200, { ok: true });
 }

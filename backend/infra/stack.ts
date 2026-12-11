@@ -14,10 +14,21 @@ import {
   UserPoolClientIdentityProvider,
   UserPoolIdentityProviderGoogle,
 } from "aws-cdk-lib/aws-cognito";
+import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
+import { Rule, Schedule } from "aws-cdk-lib/aws-events";
+import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { Policy, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Runtime } from "aws-cdk-lib/aws-lambda";
+import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { NodejsFunction, type NodejsFunctionProps } from "aws-cdk-lib/aws-lambda-nodejs";
+import { BlockPublicAccess, Bucket, EventType } from "aws-cdk-lib/aws-s3";
+import { SqsDestination } from "aws-cdk-lib/aws-s3-notifications";
+import { Queue } from "aws-cdk-lib/aws-sqs";
+import { StringParameter } from "aws-cdk-lib/aws-ssm";
 import type { Construct } from "constructs";
+
+/** Caps count in UTC: one account's month, and everyone's day. */
+const PRETTIFY = { model: "gemini-nano-banana-3", monthCap: 20, dayCap: 100 };
 
 export class ThrixStack extends Stack {
   constructor(scope: Construct, id: string) {
@@ -41,6 +52,110 @@ export class ThrixStack extends Stack {
       path: "/me",
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration("MeIntegration", this.handler("Me")),
+    });
+    this.prettify(api);
+  }
+
+  /** Has Gemini clean up photos, in the background because it's slow. */
+  private prettify(api: HttpApi) {
+    const photos = new Bucket(this, "Photos", {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+    });
+    const jobs = new Table(this, "PrettifyJobs", {
+      partitionKey: { name: "id", type: AttributeType.STRING },
+      billingMode: BillingMode.PAY_PER_REQUEST,
+    });
+    jobs.addGlobalSecondaryIndex({
+      indexName: "unfinished",
+      partitionKey: { name: "unfinished", type: AttributeType.STRING },
+      sortKey: { name: "deadline", type: AttributeType.STRING },
+    });
+    const uses = new Table(this, "PrettifyUses", {
+      partitionKey: { name: "id", type: AttributeType.STRING },
+      billingMode: BillingMode.PAY_PER_REQUEST,
+    });
+    const places = {
+      JOBS_TABLE: jobs.tableName,
+      USES_TABLE: uses.tableName,
+      PHOTOS_BUCKET: photos.bucketName,
+    };
+
+    const start = this.handler("StartPrettify", "prettify/start", {
+      environment: {
+        ...places,
+        MONTH_CAP: String(PRETTIFY.monthCap),
+        DAY_CAP: String(PRETTIFY.dayCap),
+      },
+      // Leaves time to try again when several people start at once.
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    jobs.grantWriteData(start);
+    uses.grantWriteData(start);
+    photos.grantPut(start, "originals/*");
+    api.addRoutes({
+      path: "/prettify",
+      methods: [HttpMethod.POST],
+      integration: new HttpLambdaIntegration("StartPrettifyIntegration", start),
+    });
+
+    const check = this.handler("CheckPrettify", "prettify/check", {
+      environment: places,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    jobs.grantReadData(check);
+    photos.grantRead(check, "prettified/*");
+    api.addRoutes({
+      path: "/prettify/{id}",
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration("CheckPrettifyIntegration", check),
+    });
+
+    const geminiKey = StringParameter.fromSecureStringParameterAttributes(this, "GeminiKey", {
+      parameterName: "/thrix/gemini-api-key",
+    });
+    const prettify = this.handler("Prettify", "prettify/prettify", {
+      environment: {
+        ...places,
+        GEMINI_MODEL: PRETTIFY.model,
+        GEMINI_KEY_NAME: geminiKey.parameterName,
+      },
+      // Three tries of up to 80 seconds each, and the waits between them.
+      timeout: Duration.minutes(5),
+      memorySize: 512,
+    });
+    jobs.grantReadWriteData(prettify);
+    uses.grantWriteData(prettify);
+    photos.grantRead(prettify, "originals/*");
+    photos.grantPut(prettify, "prettified/*");
+    geminiKey.grantRead(prettify);
+
+    const queue = new Queue(this, "PrettifyQueue", {
+      enforceSSL: true,
+      // Must be longer than the function can run for.
+      visibilityTimeout: Duration.minutes(6),
+      deadLetterQueue: {
+        queue: new Queue(this, "PrettifyDeadLetters", { enforceSSL: true }),
+        maxReceiveCount: 3,
+      },
+    });
+    photos.addEventNotification(EventType.OBJECT_CREATED, new SqsDestination(queue), {
+      prefix: "originals/",
+    });
+    // One photo at a time, so a slow one can't use up another's time.
+    prettify.addEventSource(new SqsEventSource(queue, { batchSize: 1 }));
+
+    const expire = this.handler("ExpirePrettify", "prettify/expire", {
+      environment: places,
+      timeout: Duration.minutes(1),
+    });
+    jobs.grantReadWriteData(expire);
+    uses.grantWriteData(expire);
+    new Rule(this, "ExpirePrettifySchedule", {
+      schedule: Schedule.rate(Duration.minutes(5)),
+      targets: [new LambdaFunction(expire)],
     });
   }
 
