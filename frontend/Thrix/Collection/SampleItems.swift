@@ -1,0 +1,53 @@
+#if DEBUG
+import UIKit
+
+/// Made-up items to develop with. Left out of the App Store version.
+@MainActor
+enum SampleItems {
+    static let all: [Item] = (0..<64).map { index in
+        // Every other day or so, going back a few months.
+        let daysAgo = Double(index) * 1.7
+        return Item(
+            id: UUID(),
+            mainPhoto: photos[(index * 5 + index / 7) % photos.count],
+            loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
+            isPrettifying: index < 2)
+    }
+
+    private static let photos: [UIImage] = {
+        let garments = ["tshirt.fill", "jacket.fill", "coat.fill", "shoe.2.fill", "hat.cap.fill", "handbag.fill"]
+        let walls: [UIColor] = [
+            UIColor(red: 0.89, green: 0.85, blue: 0.78, alpha: 1),
+            UIColor(red: 0.80, green: 0.84, blue: 0.82, alpha: 1),
+            UIColor(red: 0.86, green: 0.80, blue: 0.78, alpha: 1),
+        ]
+        let fabrics: [UIColor] = [
+            UIColor(red: 0.20, green: 0.27, blue: 0.40, alpha: 1),
+            UIColor(red: 0.55, green: 0.24, blue: 0.20, alpha: 1),
+            UIColor(red: 0.36, green: 0.40, blue: 0.25, alpha: 1),
+            UIColor(red: 0.45, green: 0.33, blue: 0.24, alpha: 1),
+        ]
+        return (0..<12).map { index in
+            photo(
+                of: garments[index % garments.count],
+                fabric: fabrics[index % fabrics.count],
+                wall: walls[(index + index / 3) % walls.count])
+        }
+    }()
+
+    private static func photo(of garment: String, fabric: UIColor, wall: UIColor) -> UIImage {
+        let size = CGSize(width: 400, height: 500)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            wall.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let symbol = UIImage(systemName: garment) ?? UIImage(systemName: "tshirt.fill")!
+            let scale = min(290 / symbol.size.width, 330 / symbol.size.height)
+            let drawn = CGSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+            symbol.withTintColor(fabric).draw(
+                in: CGRect(
+                    x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2,
+                    width: drawn.width, height: drawn.height))
+        }
+    }
+}
+#endif

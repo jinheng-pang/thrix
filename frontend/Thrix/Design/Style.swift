@@ -9,6 +9,10 @@ extension Color {
     static let muted = Color(hex: 0x5F5F5F)
     static let hairline = Color(hex: 0xEEEEEE)
     static let outline = Color(hex: 0xDDDDDD)
+    /// Dashed outlines and input borders.
+    static let line = Color(hex: 0x8C8A85)
+    /// Where a photo will be, once it loads.
+    static let blank = Color(hex: 0xE6E3DC)
     static let off = Color(hex: 0xD3D1CC)
     static let danger = Color(hex: 0xB33525)
 
@@ -27,6 +31,7 @@ extension Font {
     }
 
     static let display = manrope(30, .semibold)
+    static let cardTitle = manrope(18, .semibold)
     static let button = manrope(17, .bold)
     static let body15 = manrope(15, .medium)
     static let label = manrope(15, .bold)
