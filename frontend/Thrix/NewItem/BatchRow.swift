@@ -58,7 +58,7 @@ struct BatchRow: View {
             .overlay(.white.opacity(photo.id == batch.previewed?.id ? 0.5 : 0))
         case .failed:
             Text("!")
-                .font(.system(size: 22, weight: .bold))
+                .font(.manrope(22, .bold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.danger.opacity(0.72))

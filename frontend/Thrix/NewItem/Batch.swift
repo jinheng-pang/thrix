@@ -2,7 +2,7 @@ import Observation
 import PhotosUI
 import SwiftUI
 
-/// The photos chosen for logging together. Each becomes its own item.
+/// The items being logged together, each starting from one photo.
 @MainActor @Observable
 final class Batch {
     struct Photo: Identifiable {
@@ -16,6 +16,8 @@ final class Batch {
         /// Its place in the photo library. Nothing for a camera shot, which isn't in there.
         let pick: PhotosPickerItem?
         fileprivate(set) var state: State
+
+        var isShot: Bool { pick == nil }
     }
 
     static let limit = 10
@@ -31,7 +33,7 @@ final class Batch {
     }
 
     var isFull: Bool { photos.count >= Self.limit }
-    var hasShots: Bool { photos.contains { $0.pick == nil } }
+    var hasShots: Bool { photos.contains(where: \.isShot) }
     var hasFailed: Bool { photos.contains { $0.state == .failed } }
 
     /// Whether there are photos, all of them ready.
@@ -58,7 +60,7 @@ final class Batch {
     }
 
     /// How many photos can come from the library, given the camera shots.
-    var mostPicks: Int { Self.limit - photos.count { $0.pick == nil } }
+    var mostPicks: Int { Self.limit - photos.count(where: \.isShot) }
 
     func addShot(_ shot: LoadedPhoto) {
         guard !isFull else { return }
