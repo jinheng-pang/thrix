@@ -32,7 +32,7 @@ final class Batch {
 
     var isFull: Bool { photos.count >= Self.limit }
     var hasShots: Bool { photos.contains { $0.pick == nil } }
-    var failedCount: Int { photos.count { $0.state == .failed } }
+    var hasFailed: Bool { photos.contains { $0.state == .failed } }
 
     /// Whether there are photos, all of them ready.
     var canContinue: Bool {

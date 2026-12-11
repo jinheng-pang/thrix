@@ -12,7 +12,9 @@ struct BatchRow: View {
                         tile(photo, number: index + 1)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.leading, 16)
+                // Room for the last photo's ×.
+                .padding(.trailing, 8)
                 .frame(height: 64)
             }
             .scrollIndicators(.hidden)
@@ -21,17 +23,7 @@ struct BatchRow: View {
                 if let id { withAnimation { scroller.scrollTo(id, anchor: .center) } }
             }
         }
-        .overlay(alignment: .leading) {
-            if batch.photos.isEmpty {
-                Text("Each photo becomes its own item.\nAdd more photos to an item later.")
-                    .font(.small)
-                    .foregroundStyle(Color.muted)
-                    .padding(.horizontal, 16)
-            }
-        }
-        // Stays this tall when empty, so the grid below doesn't jump.
         .frame(height: 64)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func tile(_ photo: Batch.Photo, number: Int) -> some View {

@@ -78,11 +78,12 @@ struct BatchTests {
         batch.picks = [.jacket]
         await library.failLoading(.jacket)
         #expect(batch.photos[0].state == .failed)
-        #expect(batch.failedCount == 1)
+        #expect(batch.hasFailed)
         #expect(!batch.canContinue)
 
         batch.tap(batch.photos[0].id)
         #expect(batch.photos[0].state == .loading)
+        #expect(!batch.hasFailed)
 
         await library.finishLoading(.jacket)
         #expect(batch.canContinue)

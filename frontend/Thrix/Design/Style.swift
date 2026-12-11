@@ -69,14 +69,13 @@ struct MainButtonStyle: ButtonStyle {
 struct PlainPillButtonStyle: ButtonStyle {
     var font = Font.manrope(15, .semibold)
     var height: CGFloat = 54
-    var padding: CGFloat = 20
     var color = Color.ink
     var border = Color.outline
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(font)
-            .padding(.horizontal, padding)
+            .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, minHeight: height)
             .foregroundStyle(color)
             .background(.white, in: .capsule)
@@ -87,11 +86,13 @@ struct PlainPillButtonStyle: ButtonStyle {
 
 /// A round icon button, such as Back.
 struct IconButtonStyle: ButtonStyle {
+    var size: CGFloat = 46
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 18, weight: .medium))
+            .font(.system(size: size * 18 / 46, weight: .medium))
             .foregroundStyle(Color.ink)
-            .frame(width: 46, height: 46)
+            .frame(width: size, height: size)
             .background(.white, in: .circle)
             .overlay(Circle().strokeBorder(.black.opacity(0.06)))
             .opacity(configuration.isPressed ? 0.7 : 1)

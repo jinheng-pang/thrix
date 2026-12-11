@@ -23,8 +23,6 @@ struct NewItemPicker: View {
                 VStack(spacing: 12) {
                     header
                     preview.frame(height: min(232, screen.size.height * 0.3))
-                    BatchRow(batch: batch)
-                    cameraRow
                     library
                 }
             }
@@ -95,6 +93,24 @@ struct NewItemPicker: View {
             }
             .clipped()
             .allowsHitTesting(false)
+            .overlay(alignment: .top) { if batch.hasFailed { failedNote } }
+            .overlay(alignment: .bottom) {
+                HStack(spacing: 8) {
+                    BatchRow(batch: batch)
+                    cameraButton
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 10)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var failedNote: some View {
+        ProblemLine(text: "Couldn't load. Tap ! to retry", font: .manrope(13, .semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(.white, in: .capsule)
+            .padding(.top, 12)
     }
 
     private func previewNote(_ text: String) -> some View {
@@ -107,52 +123,25 @@ struct NewItemPicker: View {
         .foregroundStyle(Color.muted)
     }
 
-    private var cameraRow: some View {
-        HStack(spacing: 12) {
-            status.frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                Task {
-                    if await CameraView.askForAccess() {
-                        isTakingPhoto = true
-                    } else {
-                        message = .cameraIsOff
-                    }
+    private var cameraButton: some View {
+        Button {
+            Task {
+                if await CameraView.askForAccess() {
+                    isTakingPhoto = true
+                } else {
+                    message = .cameraIsOff
                 }
-            } label: {
-                Label("Camera", systemImage: "camera")
             }
-            .buttonStyle(
-                PlainPillButtonStyle(font: .manrope(14, .semibold), height: 40, padding: 14)
-            )
-            .fixedSize()
-            .disabled(!canUseCamera)
-            .opacity(canUseCamera ? 1 : 0.4)
+        } label: {
+            Image(systemName: "camera")
         }
-        .padding(.horizontal, 16)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .buttonStyle(IconButtonStyle(size: 56))
+        .accessibilityLabel("Camera")
+        .disabled(!canUseCamera)
+        .opacity(canUseCamera ? 1 : 0.4)
     }
 
     private var canUseCamera: Bool { CameraView.isAvailable && !batch.isFull }
-
-    @ViewBuilder
-    private var status: some View {
-        switch batch.failedCount {
-        case 0:
-            Text(
-                batch.photos.isEmpty
-                    ? "Up to \(Batch.limit) photos" : "\(batch.photos.count) of \(Batch.limit)"
-            )
-            .font(.manrope(14, .semibold))
-            .foregroundStyle(Color.muted)
-        case 1:
-            ProblemLine(
-                text: "1 photo couldn't load. Tap it to try again.", font: .manrope(13, .semibold))
-        case let count:
-            ProblemLine(
-                text: "\(count) photos couldn't load. Tap them to try again.",
-                font: .manrope(13, .semibold))
-        }
-    }
 
     private var library: some View {
         PhotosPicker(
@@ -168,7 +157,8 @@ struct NewItemPicker: View {
         }
         .photosPickerStyle(.inline)
         .photosPickerDisabledCapabilities([.selectionActions, .search])
-        .photosPickerAccessoryVisibility(.hidden, edges: .bottom)
+        // Hides Apple's "Select up to 10 photos", along with its tabs.
+        .photosPickerAccessoryVisibility(.hidden)
         // Apple's grid ignores `disabled`, and would tick photos that can't be added.
         .allowsHitTesting(batch.mostPicks > 0)
         .accessibilityHidden(batch.mostPicks == 0)
