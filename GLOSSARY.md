@@ -20,6 +20,22 @@ _Avoid_: Find, piece, product, log
 The photo an **item** was logged with, which stands for it in the **collection**.
 _Avoid_: Cover, thumbnail
 
+**Prettify**:
+To have AI clean up the background and light of a **main photo** while leaving the garment itself unchanged. The result is the **prettified photo**.
+_Avoid_: Enhance, clean up, edit (which means changing an **item**)
+
+**Original**:
+The **main photo** as it was taken, always kept alongside any **prettified photo**.
+_Avoid_: Raw, source, before
+
+**Prettify cap**:
+The most **prettified photos** allowed in a set time, for one **account** or for all of Thrix.
+_Avoid_: Limit, quota, credits
+
 **Collection**:
 All the **items** in one **account**, newest first.
 _Avoid_: Home, album, closet, library
+
+**Batch**:
+The **items** logged together in one go, each starting from one picked or taken photo.
+_Avoid_: Haul (a shopping trip, which comes later), upload, set

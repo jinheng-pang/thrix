@@ -2,7 +2,7 @@
 
 A free iOS app for logging thrift finds. You photograph a garment, and the app can "Prettify" the photo: AI cleans up the background and light while keeping the garment itself unchanged.
 
-The MVP is logging only; a thrift map comes later. Scope and all 7 screens are decided. Development has started: the app and backend foundations are in place, with no features yet.
+The MVP is logging only; a thrift map comes later. Scope and all 8 screens are decided. Development has started: the app and backend foundations are in place, with no features yet.
 
 "Thrift" in older docs and on the design canvas is this project's former name.
 
@@ -23,7 +23,7 @@ Always keep these Notion pages up to date and clean. Keep the information as sho
 - `read_artifact` doesn't work on it. Use the claude-artifacts `list_files` and `read_file` tools with slug `2c1adb0a-d5e2-4985-9021-cfcbefb649b7`.
 - Files are in `project/`:
   - `DesignBible.dc.html`: colours, type, spacing, components
-  - Screens 1–7: `SignIn`, `Collection`, `Camera` (the new item picker), `Upload`, `Item`, `Edit`, `Delete`
+  - Screens 1–8: `SignIn` (plus `SignInEmail`), `Collection`, `Camera` (the new item picker), `Upload`, `Item`, `Edit`, `Delete`, `Profile`
   - `LogoFinal.dc.html`: the locked logo. `Logo` to `Logo4` are earlier rounds.
 
 **Local notes:** `~/.claude/ROBO/thrift-*.md` and `thrix-ui-review.md` (known UI gaps, such as missing loading and error states). Some are older than Notion; where they disagree, go with Notion.
@@ -51,7 +51,20 @@ npm run typecheck && npm test && npm run synth
 
 `npm test` needs Docker Desktop running, for a local copy of DynamoDB.
 
-`npm run deploy` creates real, billable AWS resources, so ask first.
+`npm run deploy` creates real, billable AWS resources. I run it myself (see below).
+
+## Testing: I test on my phone, you write the tests
+
+- If I can try a feature on my phone, don't test it yourself in the simulator. Give me a short checklist of what to tap and what should happen, then wait for my results.
+- You focus on unit and integration tests.
+
+## DevOps and AWS: I do it, you guide
+
+I'm an AWS beginner and want to learn, so for anything DevOps or AWS (console, CLI, deploys, CI/CD, and infrastructure code such as `backend/infra/`), don't do it for me:
+
+- Give me one step at a time: what it's for in plain words, then the click path, command or code for me to do. Wait until I've done it.
+- You can read files and run read-only checks to guide me or check my work.
+- Only do a step yourself if I ask you to do that step.
 
 ## Planned stack
 
