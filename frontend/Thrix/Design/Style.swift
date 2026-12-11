@@ -15,6 +15,7 @@ extension Color {
     static let blank = Color(hex: 0xE6E3DC)
     static let off = Color(hex: 0xD3D1CC)
     static let danger = Color(hex: 0xB33525)
+    static let dangerOutline = Color(hex: 0xF0C9C2)
 
     private init(hex: UInt32) {
         self.init(
@@ -31,6 +32,7 @@ extension Font {
     }
 
     static let display = manrope(30, .semibold)
+    static let title20 = manrope(20, .semibold)
     static let cardTitle = manrope(18, .semibold)
     static let button = manrope(17, .bold)
     static let body15 = manrope(15, .medium)
@@ -46,13 +48,17 @@ extension Font {
 
 /// The one black pill per screen, for its main action.
 struct MainButtonStyle: ButtonStyle {
+    var font = Font.button
+    var height: CGFloat = 62
+    var padding: CGFloat = 20
+
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.button)
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, minHeight: 62)
+            .font(font)
+            .padding(.horizontal, padding)
+            .frame(maxWidth: .infinity, minHeight: height)
             .foregroundStyle(isEnabled ? .white : .muted)
             .background(isEnabled ? Color.ink : .off, in: .capsule)
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -63,15 +69,18 @@ struct MainButtonStyle: ButtonStyle {
 struct PlainPillButtonStyle: ButtonStyle {
     var font = Font.manrope(15, .semibold)
     var height: CGFloat = 54
+    var padding: CGFloat = 20
+    var color = Color.ink
+    var border = Color.outline
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(font)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, padding)
             .frame(maxWidth: .infinity, minHeight: height)
-            .foregroundStyle(Color.ink)
+            .foregroundStyle(color)
             .background(.white, in: .capsule)
-            .overlay(Capsule().strokeBorder(Color.outline))
+            .overlay(Capsule().strokeBorder(border))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }

@@ -39,14 +39,7 @@ struct MainView: View {
             }
         }
         .fullScreenCover(isPresented: $isLogging) {
-            VStack(alignment: .leading, spacing: 0) {
-                Button { isLogging = false } label: { Image(systemName: "xmark") }
-                    .buttonStyle(IconButtonStyle())
-                    .accessibilityLabel("Close")
-                    .padding(.horizontal, 16)
-                ComingSoonPage(title: "New item")
-            }
-            .background(Color.paper)
+            NewItemPicker { isLogging = false }
         }
     }
 
