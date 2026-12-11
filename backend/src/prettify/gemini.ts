@@ -1,19 +1,15 @@
 import { setTimeout } from "node:timers/promises";
 import { ApiError, GoogleGenAI } from "@google/genai";
+import type { Photo } from "./photos";
 import { prompt } from "./prompt";
 
-export interface Photo {
-  data: Uint8Array;
-  type: string;
-}
-
-/** Long enough for an edit, which takes about 16 seconds. */
+/** Google usually takes about 16 seconds. All 3 tries must fit in the function's 5 minutes. */
 const TIMEOUT = 80_000;
 
 /** Google answered, but without a photo. */
 class RefusedError extends Error {}
 
-/** Google's photo-editing AI. */
+/** Google's AI, which does the prettifying. */
 export class Gemini {
   constructor(
     private readonly apiKey: () => Promise<string>,

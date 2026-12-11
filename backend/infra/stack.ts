@@ -56,7 +56,7 @@ export class ThrixStack extends Stack {
     this.prettify(api);
   }
 
-  /** Has Gemini clean up photos, in the background because it's slow. */
+  /** Prettifies photos with Gemini, in the background because it's slow. */
   private prettify(api: HttpApi) {
     const photos = new Bucket(this, "Photos", {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
@@ -122,7 +122,8 @@ export class ThrixStack extends Stack {
         GEMINI_MODEL: PRETTIFY.model,
         GEMINI_KEY_NAME: geminiKey.parameterName,
       },
-      // Three tries of up to 80 seconds each, and the waits between them.
+      // Three tries of up to 80 seconds each, and the waits between them. If this goes up,
+      // so must the queue's timeout below and the working limit in jobs.ts.
       timeout: Duration.minutes(5),
       memorySize: 512,
     });

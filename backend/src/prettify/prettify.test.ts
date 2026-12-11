@@ -90,7 +90,7 @@ describe("Prettifying", () => {
     expect(endpoint.photos.size).toBe(2);
   });
 
-  test("asks the chosen model for a 4:5, 1K edit of the original", async () => {
+  test("asks the chosen model for a 4:5, 1K version of the original", async () => {
     const endpoint = await prettifyEndpoint();
     const { id } = await endpoint.start();
 
@@ -239,7 +239,7 @@ describe("A failed job", () => {
 });
 
 describe("The queue", () => {
-  test("delivering a message twice doesn't pay for a second edit", async () => {
+  test("delivering a message twice doesn't pay Google twice", async () => {
     const endpoint = await prettifyEndpoint();
     const { id } = await endpoint.start();
 

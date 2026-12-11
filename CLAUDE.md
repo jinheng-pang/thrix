@@ -49,13 +49,15 @@ cd backend && npm ci
 npm run typecheck && npm test && npm run synth
 ```
 
+`npm test` needs Docker Desktop running, for a local copy of DynamoDB.
+
 `npm run deploy` creates real, billable AWS resources, so ask first.
 
 ## Planned stack
 
 - **App:** SwiftUI + SwiftData, iOS 17+, no third-party packages. Sign-in uses Apple's `ASWebAuthenticationSession` with Cognito, not Amplify (it pulls in 30 packages and 3 GB).
-- **Backend (AWS):** TypeScript Lambda functions with no web framework (API Gateway does the routing), deployed with CDK. Cognito, S3 (direct upload by presigned URL), SQS, Aurora Serverless Postgres
-- **AI:** a cheap vision model on Bedrock for the photo check; Gemini Nano Banana 2.1 for Prettify
+- **Backend (AWS):** TypeScript Lambda functions with no web framework (API Gateway does the routing), deployed with CDK. Cognito, S3 (direct upload by presigned URL), SQS, Aurora Serverless Postgres (DynamoDB for Prettify jobs)
+- **AI:** a cheap vision model on Bedrock for the photo check; Gemini Nano Banana 3 for Prettify
 
 Prettify is about 90% of running cost, so it has a hard cap per user. The Gemini API key stays in SSM Parameter Store, never in the app.
 

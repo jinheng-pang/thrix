@@ -1,7 +1,12 @@
 import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import type { Photo } from "./gemini";
+
+export interface Photo {
+  data: Uint8Array;
+  /** Such as "image/png". */
+  type: string;
+}
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -16,16 +21,21 @@ export class Photos {
   async uploadLink(id: string): Promise<{ url: string; fields: Record<string, string> }> {
     return createPresignedPost(this.s3, {
       Bucket: this.bucket,
-      Key: `originals/${id}`,
+      Key: originalKey(id),
       Fields: { "Content-Type": "image/jpeg" },
       Conditions: [["content-length-range", 1, MAX_BYTES]],
       Expires: 15 * 60,
     });
   }
 
+  /** The job whose original is kept under this key. */
+  jobId(key: string): string {
+    return key.slice(originalKey("").length);
+  }
+
   async original(id: string): Promise<Uint8Array> {
     const { Body } = await this.s3.send(
-      new GetObjectCommand({ Bucket: this.bucket, Key: `originals/${id}` }),
+      new GetObjectCommand({ Bucket: this.bucket, Key: originalKey(id) }),
     );
     return Body!.transformToByteArray();
   }
@@ -46,4 +56,9 @@ export class Photos {
     const command = new GetObjectCommand({ Bucket: this.bucket, Key: `prettified/${id}` });
     return getSignedUrl(this.s3, command, { expiresIn: 60 * 60 });
   }
+}
+
+/** stack.ts watches for uploads that start with "originals/". */
+function originalKey(id: string): string {
+  return `originals/${id}`;
 }

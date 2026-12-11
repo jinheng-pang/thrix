@@ -33,7 +33,7 @@ export function prettifyHandler(jobs: Jobs, photos: Photos, gemini: Gemini) {
       const arrived: Partial<S3Event> = JSON.parse(body);
       // There are none in the test message S3 sends when it's first connected.
       for (const { s3 } of arrived.Records ?? []) {
-        await prettify(s3.object.key.replace("originals/", ""));
+        await prettify(photos.jobId(s3.object.key));
       }
     }
   };

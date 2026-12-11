@@ -26,7 +26,7 @@ export interface Job {
 const LIMITS = {
   // The upload link lasts 15 minutes, and the queue may need to try again after that.
   waiting: 60,
-  // Longer than the function can run for.
+  // Longer than the function can run for, which is set in stack.ts.
   working: 10,
 };
 
@@ -71,7 +71,7 @@ export class Jobs {
 
   /**
    * Moves a job from waiting to working. Only the first caller gets the job, so a
-   * repeated upload or queue message can't pay for a second edit.
+   * repeated upload or queue message can't pay Google twice.
    */
   async claim(id: string): Promise<Job | undefined> {
     return this.change({
@@ -93,7 +93,7 @@ export class Jobs {
   /** Also gives the job's use back. Does nothing if the job has moved on in the meantime. */
   async fail(job: Job): Promise<void> {
     await this.writeTogether([
-      { Update: { ...this.ending(job, "failed"), ...this.jobStatus } },
+      { Update: { ...this.ending(job, "failed"), ...this.jobsTable } },
       this.giveBackUse(job, "month"),
       this.giveBackUse(job, "day"),
     ]);
@@ -115,7 +115,7 @@ export class Jobs {
     }
   }
 
-  private get jobStatus() {
+  private get jobsTable() {
     return { TableName: this.tables.jobs, ExpressionAttributeNames: { "#status": "status" } };
   }
 
@@ -138,7 +138,7 @@ export class Jobs {
   ): Promise<Job | undefined> {
     try {
       const { Attributes } = await this.db.send(
-        new UpdateCommand({ ...update, ...this.jobStatus, ReturnValues: "ALL_NEW" }),
+        new UpdateCommand({ ...update, ...this.jobsTable, ReturnValues: "ALL_NEW" }),
       );
       return Attributes as Job;
     } catch (error) {
