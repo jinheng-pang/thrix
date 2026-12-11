@@ -196,8 +196,36 @@ struct BatchPhotoFileTests {
         let file = try photoFile(turned: .up)
         await library.finishLoading(.jacket, file: file)
 
-        #expect(try loaded().original == file)
+        #expect(try Data(contentsOf: loaded().original.url) == file)
         #expect(try loaded().preview.size == CGSize(width: 1600, height: 1200))
+    }
+
+    @Test func extraPhotosShowAnEvenSmallerCopy() async throws {
+        let file = try photoFile(turned: .right)
+        await library.finishLoading(.jacket, file: file)
+        batch.items[0].extraPicks = [.hat]
+        await library.finishLoading(.hat, file: file)
+        batch.items[0].addExtraShot(try LoadedPhoto(file))
+
+        for extra in batch.items[0].extraPhotos {
+            let photo = try #require(extra.loaded)
+            #expect(photo.preview.size == CGSize(width: 300, height: 400))
+            #expect(try Data(contentsOf: photo.original.url) == file)
+        }
+    }
+
+    @Test func originalsAreDeletedWithTheBatch() async throws {
+        let library = FakeLibrary()
+        var batch: Batch? = Batch(
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _ in })
+        batch?.picks = [.jacket]
+        await library.finishLoading(.jacket, file: try photoFile(turned: .up))
+        let original = try #require(batch?.photos[0].loaded?.original.url)
+        #expect(FileManager.default.fileExists(atPath: original.path))
+
+        batch = nil
+
+        #expect(!FileManager.default.fileExists(atPath: original.path))
     }
 
     @Test func showsAPhotoTakenUprightTheRightWayUp() async throws {

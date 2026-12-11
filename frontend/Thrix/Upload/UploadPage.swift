@@ -6,24 +6,29 @@ struct UploadPage: View {
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedID: NewItem.ID?
     @FocusState private var isTyping: Bool
-
-    private var selected: NewItem? {
-        batch.items.first { $0.id == selectedID } ?? batch.items.first
-    }
 
     var body: some View {
         ScrollViewReader { scroller in
             VStack(spacing: 14) {
                 header
-                if let selected {
+                if let selected = batch.selectedItem {
                     if batch.items.count > 1 {
-                        ItemRow(items: batch.items, selected: selected) { selectedID = $0.id }
+                        ItemRow(items: batch.items, selected: selected) { item in
+                            isTyping = false
+                            batch.select(item)
+                            // In case it was selected already.
+                            withAnimation {
+                                scroller.scrollTo(ItemFields.Part.mainPhoto, anchor: .top)
+                            }
+                        }
                     }
                     ItemFields(
                         item: selected, batch: batch, scroller: scroller, isTyping: $isTyping,
-                        onRemove: { remove(selected) }
+                        onRemove: {
+                            isTyping = false
+                            batch.removeItem(selected)
+                        }
                     )
                     // Each item starts at the top.
                     .id(selected.id)
@@ -131,10 +136,7 @@ struct UploadPage: View {
             HStack {
                 Text("Item removed")
                 Spacer()
-                Button {
-                    batch.undoRemove()
-                    selectedID = removed.id
-                } label: {
+                Button(action: batch.undoRemove) {
                     Text("Undo")
                         .font(.label)
                         .underline()
@@ -165,18 +167,10 @@ struct UploadPage: View {
 
     // MARK: Actions
 
-    private func remove(_ item: NewItem) {
-        guard let index = batch.items.firstIndex(where: { $0 === item }) else { return }
-        isTyping = false
-        batch.remove(item)
-        // The next item along, or the last one.
-        selectedID = batch.items[min(index, batch.items.count - 1)].id
-    }
-
     private func goToProblem(_ scroller: ScrollViewProxy) {
         guard let item = batch.firstItemWithProblem else { return }
         let part: ItemFields.Part = item.mainPhoto.hasProblem ? .mainPhoto : .extraPhotos
-        selectedID = item.id
+        batch.select(item)
         Task {
             // Gives that item time to appear.
             try? await Task.sleep(for: .milliseconds(50))

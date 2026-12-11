@@ -14,6 +14,11 @@ final class NewItem: Identifiable {
     private(set) var extraPhotos: [NewPhoto] = []
     var notes = ""
 
+    /// Whether a new main photo is loading, to take the place of one that failed the check.
+    private(set) var isReplacingPhoto = false
+    /// Why the main photo wasn't replaced.
+    private(set) var replaceProblem: ReplaceProblem?
+
     private let steps: PhotoSteps
 
     init(mainPhoto: NewPhoto, steps: PhotoSteps) {
@@ -34,9 +39,9 @@ final class NewItem: Identifiable {
     var extraPicks: [PhotosPickerItem] {
         get { extraPhotos.compactMap(\.pick) }
         set {
-            extraPhotos.removeAll { photo in photo.pick.map { !newValue.containsPhoto($0) } ?? false }
+            extraPhotos.removeAll { !$0.isKept(in: newValue) }
             for pick in newValue where !extraPicks.containsPhoto(pick) && !isFull {
-                extraPhotos.append(NewPhoto(pick: pick, steps: steps, checksOnceLoaded: true))
+                extraPhotos.append(NewPhoto(.extra, pick: pick, steps: steps))
             }
         }
     }
@@ -46,15 +51,37 @@ final class NewItem: Identifiable {
 
     func addExtraShot(_ shot: LoadedPhoto) {
         guard !isFull else { return }
-        extraPhotos.append(NewPhoto(shot: shot, steps: steps, checksOnceLoaded: true))
+        extraPhotos.append(NewPhoto(.extra, loaded: shot, steps: steps))
     }
 
-    func replaceMainPhoto(with pick: PhotosPickerItem) {
-        mainPhoto = NewPhoto(pick: pick, steps: steps, checksOnceLoaded: true)
+    /// Loads a new main photo, then swaps it in. `isTaken` says if another item has it already.
+    func replaceMainPhoto(with pick: PhotosPickerItem, isTaken: @escaping () -> Bool) {
+        guard !isReplacingPhoto else { return }
+        replaceProblem = isTaken() ? .alreadyInBatch : nil
+        guard replaceProblem == nil else { return }
+        isReplacingPhoto = true
+        Task {
+            let loaded = try? await steps.load(pick)
+            isReplacingPhoto = false
+            // It may have been picked for another item meanwhile.
+            if isTaken() {
+                replaceProblem = .alreadyInBatch
+            } else if let loaded {
+                replaceMainPhoto(with: NewPhoto(.main, loaded: loaded, pick: pick, steps: steps))
+            } else {
+                replaceProblem = .couldntLoad
+            }
+        }
     }
 
     func replaceMainPhoto(withShot shot: LoadedPhoto) {
-        mainPhoto = NewPhoto(shot: shot, steps: steps, checksOnceLoaded: true)
+        replaceMainPhoto(with: NewPhoto(.main, loaded: shot, steps: steps))
+    }
+
+    private func replaceMainPhoto(with photo: NewPhoto) {
+        replaceProblem = nil
+        mainPhoto = photo
+        photo.startCheck()
     }
 
     func removeExtraPhoto(_ id: NewPhoto.ID) {
@@ -69,8 +96,33 @@ final class NewItem: Identifiable {
             notes: notes, loggedAt: date)
     }
 
-    /// Cuts the notes down to the limit.
-    func trimNotes() {
-        if notes.count > Self.notesLimit { notes = String(notes.prefix(Self.notesLimit)) }
+    /// Shows how many characters the notes have, near the limit.
+    var notesCount: String? {
+        guard notes.count > Self.notesLimit - 100 else { return nil }
+        return "\(notes.count.formatted()) / \(Self.notesLimit.formatted())"
+    }
+
+    /// If the notes are now over the limit, cuts short what was just typed or pasted.
+    func limitNotes(was old: String) {
+        guard notes.count > Self.notesLimit else { return }
+        let new = Array(notes), old = Array(old)
+        let start = zip(new, old).prefix(while: ==).count
+        let sameEnd = zip(new.reversed(), old.reversed()).prefix(while: ==).count
+        let end = min(sameEnd, old.count - start)
+        let added = new[start..<(new.count - end)]
+        let room = Self.notesLimit - start - end
+        notes = String(new.prefix(start) + added.prefix(max(0, room)) + new.suffix(end))
+    }
+}
+
+/// Why a main photo wasn't replaced.
+enum ReplaceProblem {
+    case alreadyInBatch, couldntLoad
+
+    var message: String {
+        switch self {
+        case .alreadyInBatch: "That photo is already in this batch."
+        case .couldntLoad: "That photo couldn't load."
+        }
     }
 }

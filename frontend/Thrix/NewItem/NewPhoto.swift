@@ -5,6 +5,18 @@ import SwiftUI
 /// A photo being logged, as a main photo or an extra one.
 @MainActor @Observable
 final class NewPhoto: Identifiable {
+    enum Kind {
+        case main, extra
+
+        /// What the photo check looks for. A close-up of a label is meant to look cut off.
+        fileprivate var problems: [PhotoProblem] {
+            switch self {
+            case .main: PhotoProblem.allCases
+            case .extra: [.blurry, .dark]
+            }
+        }
+    }
+
     enum State: Equatable {
         case loading
         case ready(LoadedPhoto)
@@ -24,24 +36,25 @@ final class NewPhoto: Identifiable {
     private(set) var state: State
     private(set) var check = Check.notStarted
 
+    private let kind: Kind
     private let steps: PhotoSteps
-    private let checksOnceLoaded: Bool
 
     /// Starts loading a photo from the library.
-    init(pick: PhotosPickerItem, steps: PhotoSteps, checksOnceLoaded: Bool = false) {
+    init(_ kind: Kind, pick: PhotosPickerItem, steps: PhotoSteps) {
+        self.kind = kind
         self.pick = pick
         self.steps = steps
-        self.checksOnceLoaded = checksOnceLoaded
         state = .loading
         load(pick)
     }
 
-    init(shot: LoadedPhoto, steps: PhotoSteps, checksOnceLoaded: Bool = false) {
-        pick = nil
+    /// A photo that's ready. It's a camera shot unless it has a `pick`.
+    init(_ kind: Kind, loaded: LoadedPhoto, pick: PhotosPickerItem? = nil, steps: PhotoSteps) {
+        self.kind = kind
+        self.pick = pick
         self.steps = steps
-        self.checksOnceLoaded = checksOnceLoaded
-        state = .ready(shot)
-        if checksOnceLoaded { startCheck() }
+        state = .loading
+        finishLoading(loaded)
     }
 
     var isShot: Bool { pick == nil }
@@ -49,6 +62,11 @@ final class NewPhoto: Identifiable {
     /// The photo itself, once it's ready.
     var loaded: LoadedPhoto? {
         if case .ready(let photo) = state { photo } else { nil }
+    }
+
+    /// Whether these picks include it. Camera shots are never picked, so they always stay.
+    func isKept(in picks: [PhotosPickerItem]) -> Bool {
+        pick.map(picks.containsPhoto) ?? true
     }
 
     /// Whether they need to do something about it.
@@ -85,9 +103,21 @@ final class NewPhoto: Identifiable {
 
     private func load(_ pick: PhotosPickerItem) {
         Task {
-            let loaded = try? await steps.load(pick)
-            state = loaded.map { .ready($0) } ?? .failed
-            if checksOnceLoaded { startCheck() }
+            if let loaded = try? await steps.load(pick) {
+                finishLoading(loaded)
+            } else {
+                state = .failed
+            }
+        }
+    }
+
+    private func finishLoading(_ loaded: LoadedPhoto) {
+        switch kind {
+        case .main:
+            state = .ready(loaded)
+        case .extra:
+            state = .ready(loaded.withSmallPreview())
+            startCheck()
         }
     }
 
@@ -96,7 +126,7 @@ final class NewPhoto: Identifiable {
         check = .checking
         Task {
             do {
-                check = try await steps.check(photo).map { .failed($0) } ?? .passed
+                check = try await steps.check(photo, kind.problems).map { .failed($0) } ?? .passed
             } catch {
                 check = .unavailable(ServerProblem(error))
             }
@@ -107,8 +137,8 @@ final class NewPhoto: Identifiable {
 /// How a batch gets its photos and has them checked.
 struct PhotoSteps {
     let load: (PhotosPickerItem) async throws -> LoadedPhoto
-    /// Returns what's wrong with the photo, if anything. Throws if it can't be checked.
-    let check: (LoadedPhoto) async throws -> PhotoProblem?
+    /// Returns the first of these problems that the photo has, if any. Throws if it can't be checked.
+    let check: (LoadedPhoto, _ problems: [PhotoProblem]) async throws -> PhotoProblem?
 }
 
 extension PhotosPickerItem {

@@ -20,11 +20,11 @@ final class StandIns {
     var check = Check.passes
     var save = Save.works
 
-    func checkPhoto() async throws -> PhotoProblem? {
+    func checkPhoto(for problems: [PhotoProblem]) async throws -> PhotoProblem? {
         try await Task.sleep(for: .seconds(1.5))
         switch check {
         case .passes: return nil
-        case .fails(let problem): return problem
+        case .fails(let problem): return problems.contains(problem) ? problem : nil
         case .isDown: throw NotBuiltYet()
         case .isOffline: throw URLError(.notConnectedToInternet)
         }

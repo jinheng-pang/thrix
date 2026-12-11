@@ -62,14 +62,14 @@ private struct CameraOpener: ViewModifier {
 
     @Environment(\.openURL) private var openURL
     @State private var isOpen = false
-    @State private var isOff = false
+    @State private var isAccessOff = false
 
     func body(content: Content) -> some View {
         content
             .onChange(of: isOpening) {
                 guard isOpening else { return }
                 Task {
-                    if await CameraView.askForAccess() { isOpen = true } else { isOff = true }
+                    if await CameraView.askForAccess() { isOpen = true } else { isAccessOff = true }
                     isOpening = false
                 }
             }
@@ -80,23 +80,23 @@ private struct CameraOpener: ViewModifier {
                 }
                 .ignoresSafeArea()
             }
-            .sheet(isPresented: $isOff) { isOffMessage }
+            .sheet(isPresented: $isAccessOff) { accessIsOffMessage }
     }
 
-    private var isOffMessage: some View {
+    private var accessIsOffMessage: some View {
         MessageSheet(
             title: "Camera access is off",
             text: "Turn it on in Settings to take photos here. "
                 + "You can still pick photos from your library."
         ) {
             Button("Open Settings") {
-                isOff = false
+                isAccessOff = false
                 if let settings = URL(string: UIApplication.openSettingsURLString) {
                     openURL(settings)
                 }
             }
             .buttonStyle(MainButtonStyle(height: 56))
-            Button("Not now") { isOff = false }
+            Button("Not now") { isAccessOff = false }
                 .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, border: .clear))
         }
     }

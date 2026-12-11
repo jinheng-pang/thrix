@@ -56,5 +56,5 @@ extension PhotosPickerItem {
 }
 
 extension LoadedPhoto {
-    static let sample = LoadedPhoto(original: Data(), preview: UIImage())
+    static let sample = LoadedPhoto(original: try! PhotoFile(Data()), preview: UIImage())
 }

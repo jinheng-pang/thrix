@@ -4,14 +4,17 @@ import Testing
 /// The photo check. Checks end when the test says so.
 @MainActor
 final class FakePhotoCheck {
-    /// How many checks there have been.
-    private(set) var count = 0
+    /// What each check so far was asked to look for.
+    private(set) var lookedFor: [[PhotoProblem]] = []
+    var count: Int { lookedFor.count }
 
     private var ended = 0
     private var checking: [CheckedContinuation<PhotoProblem?, Error>] = []
 
-    func check(_ photo: LoadedPhoto) async throws -> PhotoProblem? {
-        count += 1
+    func check(
+        _ photo: LoadedPhoto, for problems: [PhotoProblem]
+    ) async throws -> PhotoProblem? {
+        lookedFor.append(problems)
         defer { ended += 1 }
         return try await withCheckedThrowingContinuation { checking.append($0) }
     }

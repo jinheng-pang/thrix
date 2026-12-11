@@ -10,7 +10,9 @@ final class Batch {
     /// In the order their photos were chosen.
     private(set) var items: [NewItem] = []
 
-    private var lastTapped: NewPhoto.ID?
+    /// The item whose photo was last added or tapped in the picker.
+    private var lastTapped: NewItem.ID?
+    private var selectedID: NewItem.ID?
     private var removed: (item: NewItem, index: Int)?
     private var isSaving = false
     private var saveProblem: ServerProblem?
@@ -20,7 +22,7 @@ final class Batch {
 
     init(
         loadPick: @escaping (PhotosPickerItem) async throws -> LoadedPhoto,
-        checkPhoto: @escaping (LoadedPhoto) async throws -> PhotoProblem?,
+        checkPhoto: @escaping (LoadedPhoto, _ problems: [PhotoProblem]) async throws -> PhotoProblem?,
         saveItems: @escaping ([Item]) async throws -> Void
     ) {
         self.saveItems = saveItems
@@ -43,17 +45,17 @@ final class Batch {
     }
 
     /// The photo to show big: the last one added or tapped.
-    var previewed: NewPhoto? { photos.first { $0.id == lastTapped } ?? photos.last }
+    var previewed: NewPhoto? {
+        (items.first { $0.id == lastTapped } ?? items.last)?.mainPhoto
+    }
 
     /// The main photos that came from the library. Apple's picker reads and sets these.
     var picks: [PhotosPickerItem] {
         get { photos.compactMap(\.pick) }
         set {
-            items.removeAll { item in
-                item.mainPhoto.pick.map { !newValue.containsPhoto($0) } ?? false
-            }
+            items.removeAll { !$0.mainPhoto.isKept(in: newValue) }
             for pick in newValue where !picks.containsPhoto(pick) && !isFull {
-                add(NewPhoto(pick: pick, steps: steps))
+                add(NewPhoto(.main, pick: pick, steps: steps))
             }
         }
     }
@@ -63,7 +65,7 @@ final class Batch {
 
     func addShot(_ shot: LoadedPhoto) {
         guard !isFull else { return }
-        add(NewPhoto(shot: shot, steps: steps))
+        add(NewPhoto(.main, loaded: shot, steps: steps))
     }
 
     /// Takes out the item that has this main photo.
@@ -73,19 +75,27 @@ final class Batch {
 
     /// Previews a photo, and loads it again if it failed to.
     func tap(_ id: NewPhoto.ID) {
-        guard let photo = photos.first(where: { $0.id == id }) else { return }
-        lastTapped = id
-        photo.loadAgain()
+        guard let item = items.first(where: { $0.mainPhoto.id == id }) else { return }
+        lastTapped = item.id
+        item.mainPhoto.loadAgain()
     }
 
     private func add(_ photo: NewPhoto) {
-        items.append(NewItem(mainPhoto: photo, steps: steps))
-        lastTapped = photo.id
+        let item = NewItem(mainPhoto: photo, steps: steps)
+        items.append(item)
+        lastTapped = item.id
     }
 
     // MARK: The upload page
 
     private var allPhotos: [NewPhoto] { items.flatMap(\.photos) }
+
+    /// The item being filled in: the last one selected, or the first if that one's gone.
+    var selectedItem: NewItem? { items.first { $0.id == selectedID } ?? items.first }
+
+    func select(_ item: NewItem) {
+        selectedID = item.id
+    }
 
     var nextStep: NextStep {
         if isSaving { return .saving }
@@ -114,12 +124,13 @@ final class Batch {
         for photo in allPhotos { photo.checkAgain() }
     }
 
-    /// Swaps an item's main photo. Returns false if the new one is already in the batch.
-    @discardableResult
-    func replacePhoto(of item: NewItem, with pick: PhotosPickerItem) -> Bool {
-        guard !allPhotos.compactMap(\.pick).containsPhoto(pick) else { return false }
-        item.replaceMainPhoto(with: pick)
-        return true
+    /// Swaps an item's main photo once the new one has loaded.
+    func replacePhoto(of item: NewItem, with pick: PhotosPickerItem) {
+        item.replaceMainPhoto(with: pick) { [weak self] in
+            guard let self else { return false }
+            let others = items.filter { $0 !== item }
+            return others.compactMap(\.mainPhoto.pick).containsPhoto(pick)
+        }
     }
 
     func replacePhoto(of item: NewItem, withShot shot: LoadedPhoto) {
@@ -129,15 +140,18 @@ final class Batch {
     /// The item that was just removed, while that can be undone.
     var removedItem: NewItem? { removed?.item }
 
-    func remove(_ item: NewItem) {
+    /// Takes out an item and selects the next one, or the one before if it was last.
+    func removeItem(_ item: NewItem) {
         guard let index = items.firstIndex(where: { $0 === item }) else { return }
         items.remove(at: index)
         removed = (item, index)
+        selectedID = (items.dropFirst(index).first ?? items.last)?.id
     }
 
     func undoRemove() {
         guard let removed else { return }
         items.insert(removed.item, at: min(removed.index, items.count))
+        selectedID = removed.item.id
         self.removed = nil
     }
 

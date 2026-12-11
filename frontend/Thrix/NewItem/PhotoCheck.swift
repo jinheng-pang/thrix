@@ -29,9 +29,11 @@ extension LoadedPhoto {
     /// Stands in until the real photo check is built. Outside development builds it never
     /// passes, so nothing unchecked gets saved.
     @MainActor
-    static func check(_ photo: LoadedPhoto) async throws -> PhotoProblem? {
+    static func check(
+        _ photo: LoadedPhoto, for problems: [PhotoProblem]
+    ) async throws -> PhotoProblem? {
         #if DEBUG
-        try await StandIns.shared.checkPhoto()
+        try await StandIns.shared.checkPhoto(for: problems)
         #else
         throw NotBuiltYet()
         #endif

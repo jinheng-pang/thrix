@@ -56,14 +56,41 @@ struct NewItemTests {
         #expect(jacket.extraPhotos[0].state == .ready(.sample))
     }
 
-    @Test func notesStopAtAThousandCharacters() {
-        jacket.notes = String(repeating: "a", count: 1001)
-        jacket.trimNotes()
-        #expect(jacket.notes.count == 1000)
+    /// Changes the notes as the box on the page would.
+    private func type(_ notes: String) {
+        let old = jacket.notes
+        jacket.notes = notes
+        jacket.limitNotes(was: old)
+    }
 
-        jacket.notes = "Small hole on the left cuff"
-        jacket.trimNotes()
+    @Test func notesStopAtAThousandCharacters() {
+        type(String(repeating: "a", count: 990))
+        type(jacket.notes + "Small hole on the left cuff")
+        #expect(jacket.notes.count == 1000)
+        #expect(jacket.notes.hasSuffix("aaSmall hole"))
+
+        type("Small hole on the left cuff")
         #expect(jacket.notes == "Small hole on the left cuff")
+    }
+
+    @Test func addingToTheMiddleOfFullNotesKeepsTheEnd() {
+        let start = String(repeating: "a", count: 500), end = String(repeating: "b", count: 495)
+        type(start + end)
+
+        type(start + "Small hole" + end)
+
+        #expect(jacket.notes == start + "Small" + end)
+    }
+
+    @Test func countsTheLastHundredCharacters() {
+        type(String(repeating: "a", count: 899))
+        #expect(jacket.notesCount == nil)
+
+        type(String(repeating: "a", count: 950))
+        #expect(jacket.notesCount == "950 / 1,000")
+
+        type(String(repeating: "a", count: 1001))
+        #expect(jacket.notesCount == "1,000 / 1,000")
     }
 
     @Test func takingOutAPhotoTakesOutItsWholeItem() {
@@ -171,6 +198,20 @@ struct PhotoCheckTests {
         #expect(jacket.extraPhotos[0].check == .checking)
     }
 
+    @Test func extraPhotosOnlyHaveToBeClear() async {
+        await check.pass()
+        await check.pass()
+        jacket.addExtraShot(.sample)
+        await check.pass()
+
+        #expect(
+            check.lookedFor == [
+                [.severalGarments, .noGarment, .folded, .cutOff, .blurry, .dark],
+                [.severalGarments, .noGarment, .folded, .cutOff, .blurry, .dark],
+                [.blurry, .dark],
+            ])
+    }
+
     @Test func anExtraPhotoThatLoadsOnTheSecondTryIsChecked() async {
         jacket.extraPicks = [.hat]
         await library.failLoading(.hat)
@@ -240,7 +281,7 @@ struct PhotoCheckTests {
         jacket.addExtraShot(.sample)
         let id = jacket.id
 
-        #expect(batch.replacePhoto(of: jacket, with: .hat))
+        batch.replacePhoto(of: jacket, with: .hat)
         await library.finishLoading(.hat)
 
         #expect(batch.picks == [.hat, .shoes])
@@ -249,6 +290,44 @@ struct PhotoCheckTests {
         #expect(jacket.extraPhotos.count == 1)
         #expect(jacket.mainPhoto.check == .checking)
         #expect(!jacket.hasProblem)
+    }
+
+    @Test func theFailedPhotoStaysUntilItsReplacementLoads() async {
+        await check.fail(.cutOff)
+
+        batch.replacePhoto(of: jacket, with: .hat)
+        #expect(jacket.isReplacingPhoto)
+        #expect(batch.picks == [.jacket, .shoes])
+        #expect(jacket.mainPhoto.check == .failed(.cutOff))
+
+        await library.finishLoading(.hat)
+        #expect(!jacket.isReplacingPhoto)
+        #expect(batch.picks == [.hat, .shoes])
+    }
+
+    @Test func aReplacementThatCantLoadChangesNothing() async {
+        await check.fail(.cutOff)
+        batch.replacePhoto(of: jacket, with: .hat)
+        await library.failLoading(.hat)
+
+        #expect(jacket.replaceProblem?.message == "That photo couldn't load.")
+        #expect(batch.picks == [.jacket, .shoes])
+        #expect(jacket.mainPhoto.check == .failed(.cutOff))
+
+        // Trying another clears the message.
+        batch.replacePhoto(of: jacket, with: .scarf)
+        #expect(jacket.replaceProblem == nil)
+        await library.finishLoading(.scarf)
+        #expect(batch.picks == [.scarf, .shoes])
+    }
+
+    @Test func aReplacementStaysPreviewedInThePicker() async {
+        await check.fail(.cutOff)
+        batch.tap(jacket.mainPhoto.id)
+        batch.replacePhoto(of: jacket, with: .hat)
+        await library.finishLoading(.hat)
+
+        #expect(batch.previewed?.pick == .hat)
     }
 
     @Test func aShotCanReplaceAPhoto() async {
@@ -260,16 +339,35 @@ struct PhotoCheckTests {
         #expect(jacket.mainPhoto.check == .checking)
     }
 
-    @Test func cantReplaceWithAPhotoAlreadyInTheBatch() async {
+    @Test func cantReplaceWithAnotherItemsMainPhoto() async {
         await check.fail(.cutOff)
-        shoes.extraPicks = [.scarf]
+        batch.replacePhoto(of: jacket, with: .shoes)
 
-        #expect(!batch.replacePhoto(of: jacket, with: .shoes))
-        #expect(!batch.replacePhoto(of: jacket, with: .jacket))
-        #expect(!batch.replacePhoto(of: jacket, with: .scarf))
-
+        #expect(jacket.replaceProblem?.message == "That photo is already in this batch.")
         #expect(batch.picks == [.jacket, .shoes])
         #expect(jacket.mainPhoto.check == .failed(.cutOff))
+    }
+
+    @Test func anExtraPhotoCanReplaceAMainPhoto() async {
+        await check.fail(.cutOff)
+        jacket.extraPicks = [.hat]
+        await library.finishLoading(.hat)
+
+        batch.replacePhoto(of: jacket, with: .hat)
+        await library.finishLoading(.hat)
+
+        #expect(batch.picks == [.hat, .shoes])
+    }
+
+    @Test func aPhotoPickedWhileItLoadsAsAReplacementIsntInTheBatchTwice() async {
+        await check.fail(.cutOff)
+        batch.replacePhoto(of: jacket, with: .hat)
+        batch.picks = [.jacket, .shoes, .hat]
+
+        await library.finishLoading(.hat)
+
+        #expect(batch.picks == [.jacket, .shoes, .hat])
+        #expect(jacket.replaceProblem == .alreadyInBatch)
     }
 
     @Test(arguments: [
@@ -297,31 +395,32 @@ struct RemovingItemsTests {
     }
 
     @Test func removingAnItemDeselectsItsPhoto() {
-        batch.remove(batch.items[1])
+        batch.removeItem(batch.items[1])
 
         #expect(batch.picks == [.jacket, .hat])
     }
 
     @Test func undoPutsTheItemBackInItsPlace() {
-        batch.remove(batch.items[1])
+        batch.removeItem(batch.items[1])
         #expect(batch.removedItem?.notes == "Shoes")
 
         batch.undoRemove()
 
         #expect(batch.items.map(\.notes) == ["Jacket", "Shoes", "Hat"])
         #expect(batch.removedItem == nil)
+        #expect(batch.selectedItem?.notes == "Shoes")
     }
 
     @Test func undoPutsTheLastItemBack() {
-        batch.remove(batch.items[2])
+        batch.removeItem(batch.items[2])
         batch.undoRemove()
 
         #expect(batch.items.map(\.notes) == ["Jacket", "Shoes", "Hat"])
     }
 
     @Test func onlyTheLatestRemovalCanBeUndone() {
-        batch.remove(batch.items[0])
-        batch.remove(batch.items[0])
+        batch.removeItem(batch.items[0])
+        batch.removeItem(batch.items[0])
         batch.undoRemove()
         batch.undoRemove()
 
@@ -329,11 +428,46 @@ struct RemovingItemsTests {
     }
 
     @Test func afterAWhileItCantBeUndone() {
-        batch.remove(batch.items[0])
+        batch.removeItem(batch.items[0])
         batch.forgetRemovedItem()
         batch.undoRemove()
 
         #expect(batch.items.map(\.notes) == ["Shoes", "Hat"])
+    }
+}
+
+@MainActor
+struct SelectingItemsTests {
+    private let batch: Batch
+
+    init() {
+        batch = Batch(
+            loadPick: FakeLibrary().load, checkPhoto: FakePhotoCheck().check, saveItems: { _ in })
+        batch.picks = [.jacket, .shoes, .hat]
+        for (item, notes) in zip(batch.items, ["Jacket", "Shoes", "Hat"]) { item.notes = notes }
+    }
+
+    @Test func startsWithTheFirstItem() {
+        #expect(batch.selectedItem?.notes == "Jacket")
+    }
+
+    @Test func removingAnItemSelectsTheNextOne() {
+        batch.select(batch.items[1])
+        batch.removeItem(batch.items[1])
+        #expect(batch.selectedItem?.notes == "Hat")
+
+        // There's none after this, so it's the one before.
+        batch.removeItem(batch.items[1])
+        #expect(batch.selectedItem?.notes == "Jacket")
+    }
+
+    @Test func staysSelectedWhileInThePicker() {
+        batch.select(batch.items[1])
+        batch.picks = [.shoes, .hat, .scarf]
+        #expect(batch.selectedItem?.notes == "Shoes")
+
+        batch.picks = [.hat, .scarf]
+        #expect(batch.selectedItem?.notes == "Hat")
     }
 }
 
@@ -369,8 +503,8 @@ struct NextStepTests {
 
     @Test func namesASingleItem() async {
         await passAll()
-        batch.remove(batch.items[0])
-        batch.remove(batch.items[0])
+        batch.removeItem(batch.items[0])
+        batch.removeItem(batch.items[0])
 
         #expect(batch.nextStep.label == "Save 1 item")
     }
@@ -486,7 +620,7 @@ struct NextStepTests {
 
     @Test func aRemovedItemCantComeBackOnceSaving() async {
         await passAll()
-        batch.remove(batch.items[0])
+        batch.removeItem(batch.items[0])
         _ = await batch.save()
 
         #expect(batch.removedItem == nil)
