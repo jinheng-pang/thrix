@@ -203,22 +203,3 @@ private struct FieldStyle: ViewModifier {
             }
     }
 }
-
-/// A button's words, or a spinner while it works.
-private struct BusyLabel: View {
-    let text: String
-    let isBusy: Bool
-
-    init(_ text: String, isBusy: Bool) {
-        self.text = text
-        self.isBusy = isBusy
-    }
-
-    var body: some View {
-        if isBusy {
-            ProgressView().accessibilityLabel(text)
-        } else {
-            Text(text)
-        }
-    }
-}

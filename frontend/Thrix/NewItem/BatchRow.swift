@@ -26,7 +26,7 @@ struct BatchRow: View {
         .frame(height: 64)
     }
 
-    private func tile(_ photo: Batch.Photo, number: Int) -> some View {
+    private func tile(_ photo: NewPhoto, number: Int) -> some View {
         Button { batch.tap(photo.id) } label: {
             face(photo)
                 .frame(width: 56, height: 56)
@@ -46,7 +46,7 @@ struct BatchRow: View {
     }
 
     @ViewBuilder
-    private func face(_ photo: Batch.Photo) -> some View {
+    private func face(_ photo: NewPhoto) -> some View {
         switch photo.state {
         case .loading:
             ProgressView()
@@ -65,7 +65,7 @@ struct BatchRow: View {
         }
     }
 
-    private func label(_ photo: Batch.Photo, number: Int) -> String {
+    private func label(_ photo: NewPhoto, number: Int) -> String {
         switch photo.state {
         case .loading: "Photo \(number), loading"
         case .ready: "Preview photo \(number)"
@@ -73,7 +73,7 @@ struct BatchRow: View {
         }
     }
 
-    private func removeButton(_ photo: Batch.Photo, number: Int) -> some View {
+    private func removeButton(_ photo: NewPhoto, number: Int) -> some View {
         Button { batch.remove(photo.id) } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 9, weight: .heavy))

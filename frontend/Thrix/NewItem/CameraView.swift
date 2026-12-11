@@ -48,3 +48,56 @@ struct CameraView: UIViewControllerRepresentable {
         }
     }
 }
+
+extension View {
+    /// Opens the camera when `isOpening` is set, asking for access first.
+    func camera(isOpening: Binding<Bool>, onShot: @escaping (LoadedPhoto) -> Void) -> some View {
+        modifier(CameraOpener(isOpening: isOpening, onShot: onShot))
+    }
+}
+
+private struct CameraOpener: ViewModifier {
+    @Binding var isOpening: Bool
+    let onShot: (LoadedPhoto) -> Void
+
+    @Environment(\.openURL) private var openURL
+    @State private var isOpen = false
+    @State private var isOff = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isOpening) {
+                guard isOpening else { return }
+                Task {
+                    if await CameraView.askForAccess() { isOpen = true } else { isOff = true }
+                    isOpening = false
+                }
+            }
+            .fullScreenCover(isPresented: $isOpen) {
+                CameraView { shot in
+                    if let shot { onShot(shot) }
+                    isOpen = false
+                }
+                .ignoresSafeArea()
+            }
+            .sheet(isPresented: $isOff) { isOffMessage }
+    }
+
+    private var isOffMessage: some View {
+        MessageSheet(
+            title: "Camera access is off",
+            text: "Turn it on in Settings to take photos here. "
+                + "You can still pick photos from your library."
+        ) {
+            Button("Open Settings") {
+                isOff = false
+                if let settings = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(settings)
+                }
+            }
+            .buttonStyle(MainButtonStyle(height: 56))
+            Button("Not now") { isOff = false }
+                .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, border: .clear))
+        }
+    }
+}

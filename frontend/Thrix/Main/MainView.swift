@@ -39,13 +39,20 @@ struct MainView: View {
             }
         }
         .fullScreenCover(isPresented: $isLogging) {
-            NewItemPicker { isLogging = false }
+            NewItemPicker(
+                saveItems: collection.save, onClose: { isLogging = false }, onSaved: showNewItems)
         }
     }
 
     private func select(_ tapped: Tab) {
         if tapped == .collection, tab == .collection { jumpToTopCount += 1 }
         tab = tapped
+    }
+
+    private func showNewItems() {
+        tab = .collection
+        jumpToTopCount += 1
+        isLogging = false
     }
 }
 

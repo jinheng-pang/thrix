@@ -13,7 +13,7 @@ struct CollectionTests {
 
     @Test func showsNewestFirst() async {
         let old = item(daysAgo: 9), new = item(daysAgo: 1)
-        let collection = ItemCollection { [old, new] }
+        let collection = ItemCollection(fetchItems: { [old, new] }, saveItems: { _ in })
         #expect(collection.state == .loading)
 
         await collection.load()
@@ -26,7 +26,7 @@ struct CollectionTests {
         let collection = ItemCollection {
             if offline { throw Offline() }
             return []
-        }
+        } saveItems: { _ in }
         await collection.load()
         #expect(collection.state == .failed)
 
@@ -41,13 +41,85 @@ struct CollectionTests {
         let collection = ItemCollection {
             if offline { throw Offline() }
             return [only]
-        }
+        } saveItems: { _ in }
         await collection.load()
 
         offline = true
         await collection.load()
 
         #expect(collection.state == .loaded([only]))
+    }
+
+    @Test func savedItemsComeFirstInTheOrderTheyWerePicked() async throws {
+        let old = item(daysAgo: 1)
+        let store = FakeItemStore(items: [old])
+        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+        await collection.load()
+        let first = item(daysAgo: 0), second = Item(
+            id: UUID(), mainPhoto: UIImage(), loggedAt: first.loggedAt)
+
+        try await collection.save([first, second])
+        #expect(collection.state == .loaded([first, second, old]))
+
+        // They're still there the next time it loads.
+        await collection.load()
+        #expect(collection.state == .loaded([first, second, old]))
+    }
+
+    @Test func savingIntoAnEmptyCollection() async throws {
+        let store = FakeItemStore(items: [])
+        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+        await collection.load()
+        let new = item(daysAgo: 0)
+
+        try await collection.save([new])
+
+        #expect(collection.state == .loaded([new]))
+    }
+
+    @Test func savedItemsShowEvenIfTheCollectionHadntLoaded() async throws {
+        let old = item(daysAgo: 1), new = item(daysAgo: 0)
+        let store = FakeItemStore(items: [old])
+        store.isOffline = true
+        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+        await collection.load()
+        #expect(collection.state == .failed)
+
+        store.isOffline = false
+        try await collection.save([new])
+
+        #expect(collection.state == .loaded([new, old]))
+    }
+
+    @Test func nothingIsAddedWhenSavingFails() async {
+        let old = item(daysAgo: 1), new = item(daysAgo: 0)
+        let store = FakeItemStore(items: [old])
+        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+        await collection.load()
+
+        store.isOffline = true
+        await #expect(throws: URLError.self) { try await collection.save([new]) }
+
+        #expect(collection.state == .loaded([old]))
+    }
+}
+
+/// Where items are kept.
+@MainActor
+private final class FakeItemStore {
+    var isOffline = false
+    private var items: [Item]
+
+    init(items: [Item]) { self.items = items }
+
+    func fetch() async throws -> [Item] {
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        return items
+    }
+
+    func save(_ new: [Item]) async throws {
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        items = new + items
     }
 }
 

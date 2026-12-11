@@ -5,6 +5,8 @@ import UIKit
 struct Item: Identifiable, Hashable {
     let id: UUID
     let mainPhoto: UIImage
+    var extraPhotos: [UIImage] = []
+    var notes = ""
     let loggedAt: Date
     var isPrettifying = false
 }
@@ -21,9 +23,14 @@ final class ItemCollection {
     private(set) var state = State.loading
 
     private let fetchItems: () async throws -> [Item]
+    private let saveItems: ([Item]) async throws -> Void
 
-    init(fetchItems: @escaping () async throws -> [Item]) {
+    init(
+        fetchItems: @escaping () async throws -> [Item],
+        saveItems: @escaping ([Item]) async throws -> Void
+    ) {
         self.fetchItems = fetchItems
+        self.saveItems = saveItems
     }
 
     /// Gets the items. If that fails, any we already have stay on screen.
@@ -38,12 +45,26 @@ final class ItemCollection {
         }
     }
 
-    /// Stands in until the item backend is built: samples while developing, otherwise nothing.
+    /// Saves new items and puts them first. If that fails, none are saved.
+    func save(_ items: [Item]) async throws {
+        try await saveItems(items)
+        if case .loaded(let older) = state {
+            state = .loaded(items + older)
+        } else {
+            await load()
+        }
+    }
+
+    /// Stands in until item storage is built (#5). Only development builds can save.
     static var live: ItemCollection {
         #if DEBUG
-        ItemCollection { SampleItems.all }
+        let store = StandInItems()
+        return ItemCollection(fetchItems: store.fetch, saveItems: store.save)
         #else
-        ItemCollection { [] }
+        ItemCollection(fetchItems: { [] }, saveItems: { _ in throw NotBuiltYet() })
         #endif
     }
 }
+
+/// Something the app can't do yet.
+struct NotBuiltYet: Error {}

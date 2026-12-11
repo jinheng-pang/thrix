@@ -5,56 +5,55 @@ import SwiftUI
 /// The items being logged together, each starting from one photo.
 @MainActor @Observable
 final class Batch {
-    struct Photo: Identifiable {
-        enum State: Equatable {
-            case loading
-            case ready(LoadedPhoto)
-            case failed
-        }
-
-        let id = UUID()
-        /// Its place in the photo library. Nothing for a camera shot, which isn't in there.
-        let pick: PhotosPickerItem?
-        fileprivate(set) var state: State
-
-        var isShot: Bool { pick == nil }
-    }
-
     static let limit = 10
 
-    /// In the order they were chosen.
-    private(set) var photos: [Photo] = []
+    /// In the order their photos were chosen.
+    private(set) var items: [NewItem] = []
 
-    private var lastTapped: Photo.ID?
-    private let loadPick: (PhotosPickerItem) async throws -> LoadedPhoto
+    private var lastTapped: NewPhoto.ID?
+    private var removed: (item: NewItem, index: Int)?
+    private var isSaving = false
+    private var saveProblem: ServerProblem?
 
-    init(loadPick: @escaping (PhotosPickerItem) async throws -> LoadedPhoto) {
-        self.loadPick = loadPick
+    private let steps: PhotoSteps
+    private let saveItems: ([Item]) async throws -> Void
+
+    init(
+        loadPick: @escaping (PhotosPickerItem) async throws -> LoadedPhoto,
+        checkPhoto: @escaping (LoadedPhoto) async throws -> PhotoProblem?,
+        saveItems: @escaping ([Item]) async throws -> Void
+    ) {
+        self.saveItems = saveItems
+        steps = PhotoSteps(load: loadPick, check: checkPhoto)
     }
 
-    var isFull: Bool { photos.count >= Self.limit }
+    /// Each item's main photo.
+    var photos: [NewPhoto] { items.map(\.mainPhoto) }
+
+    var isFull: Bool { items.count >= Self.limit }
     var hasShots: Bool { photos.contains(where: \.isShot) }
     var hasFailed: Bool { photos.contains { $0.state == .failed } }
 
+    /// Whether anything's been added to the items besides their main photos.
+    var hasAdditions: Bool { items.contains(where: \.hasAdditions) }
+
     /// Whether there are photos, all of them ready.
     var canContinue: Bool {
-        !photos.isEmpty && photos.allSatisfy {
-            if case .ready = $0.state { true } else { false }
-        }
+        !photos.isEmpty && photos.allSatisfy { $0.loaded != nil }
     }
 
     /// The photo to show big: the last one added or tapped.
-    var previewed: Photo? { photos.first { $0.id == lastTapped } ?? photos.last }
+    var previewed: NewPhoto? { photos.first { $0.id == lastTapped } ?? photos.last }
 
-    /// The photos that came from the library. Apple's picker reads and sets these.
+    /// The main photos that came from the library. Apple's picker reads and sets these.
     var picks: [PhotosPickerItem] {
         get { photos.compactMap(\.pick) }
         set {
-            photos.removeAll { photo in photo.pick.map { !newValue.contains($0) } ?? false }
-            for pick in newValue where !picks.contains(pick) && !isFull {
-                let photo = Photo(pick: pick, state: .loading)
-                add(photo)
-                load(pick, for: photo.id)
+            items.removeAll { item in
+                item.mainPhoto.pick.map { !newValue.containsPhoto($0) } ?? false
+            }
+            for pick in newValue where !picks.containsPhoto(pick) && !isFull {
+                add(NewPhoto(pick: pick, steps: steps))
             }
         }
     }
@@ -64,34 +63,106 @@ final class Batch {
 
     func addShot(_ shot: LoadedPhoto) {
         guard !isFull else { return }
-        add(Photo(pick: nil, state: .ready(shot)))
+        add(NewPhoto(shot: shot, steps: steps))
     }
 
-    func remove(_ id: Photo.ID) {
-        photos.removeAll { $0.id == id }
+    /// Takes out the item that has this main photo.
+    func remove(_ id: NewPhoto.ID) {
+        items.removeAll { $0.mainPhoto.id == id }
     }
 
     /// Previews a photo, and loads it again if it failed to.
-    func tap(_ id: Photo.ID) {
-        guard let index = photos.firstIndex(where: { $0.id == id }) else { return }
+    func tap(_ id: NewPhoto.ID) {
+        guard let photo = photos.first(where: { $0.id == id }) else { return }
         lastTapped = id
-        if photos[index].state == .failed, let pick = photos[index].pick {
-            photos[index].state = .loading
-            load(pick, for: id)
-        }
+        photo.loadAgain()
     }
 
-    private func add(_ photo: Photo) {
-        photos.append(photo)
+    private func add(_ photo: NewPhoto) {
+        items.append(NewItem(mainPhoto: photo, steps: steps))
         lastTapped = photo.id
     }
 
-    private func load(_ pick: PhotosPickerItem, for id: Photo.ID) {
-        Task {
-            let loaded = try? await loadPick(pick)
-            // It may have been taken out while loading.
-            guard let index = photos.firstIndex(where: { $0.id == id }) else { return }
-            photos[index].state = loaded.map { .ready($0) } ?? .failed
+    // MARK: The upload page
+
+    private var allPhotos: [NewPhoto] { items.flatMap(\.photos) }
+
+    var nextStep: NextStep {
+        if isSaving { return .saving }
+
+        let badCount = allPhotos.count(where: \.hasProblem)
+        if badCount > 0 { return .fix(photoCount: badCount) }
+
+        let checkProblems = allPhotos.compactMap(\.checkProblem)
+        if checkProblems.contains(.offline) { return .checkAgain(.offline) }
+        if !checkProblems.isEmpty { return .checkAgain(.down) }
+
+        if allPhotos.contains(where: \.isPending) { return .checking }
+        if let saveProblem { return .saveAgain(saveProblem) }
+        return .save(itemCount: items.count)
+    }
+
+    var firstItemWithProblem: NewItem? { items.first(where: \.hasProblem) }
+
+    /// Checks any main photos that are new since last time.
+    func checkPhotos() {
+        for photo in photos { photo.startCheck() }
+    }
+
+    /// Checks the photos that couldn't be checked.
+    func checkAgain() {
+        for photo in allPhotos { photo.checkAgain() }
+    }
+
+    /// Swaps an item's main photo. Returns false if the new one is already in the batch.
+    @discardableResult
+    func replacePhoto(of item: NewItem, with pick: PhotosPickerItem) -> Bool {
+        guard !allPhotos.compactMap(\.pick).containsPhoto(pick) else { return false }
+        item.replaceMainPhoto(with: pick)
+        return true
+    }
+
+    func replacePhoto(of item: NewItem, withShot shot: LoadedPhoto) {
+        item.replaceMainPhoto(withShot: shot)
+    }
+
+    /// The item that was just removed, while that can be undone.
+    var removedItem: NewItem? { removed?.item }
+
+    func remove(_ item: NewItem) {
+        guard let index = items.firstIndex(where: { $0 === item }) else { return }
+        items.remove(at: index)
+        removed = (item, index)
+    }
+
+    func undoRemove() {
+        guard let removed else { return }
+        items.insert(removed.item, at: min(removed.index, items.count))
+        self.removed = nil
+    }
+
+    /// The removed item can't be brought back after this.
+    func forgetRemovedItem() {
+        removed = nil
+    }
+
+    /// Saves every item, or none of them. Returns whether it worked.
+    func save() async -> Bool {
+        switch nextStep {
+        case .save, .saveAgain: break
+        case .saving, .fix, .checkAgain, .checking: return false
+        }
+        isSaving = true
+        removed = nil
+        let now = Date.now
+        do {
+            // Stays locked after this, as the page is about to close.
+            try await saveItems(items.compactMap { $0.finished(loggedAt: now) })
+            return true
+        } catch {
+            saveProblem = ServerProblem(error)
+            isSaving = false
+            return false
         }
     }
 }

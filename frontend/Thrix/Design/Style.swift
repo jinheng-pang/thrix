@@ -65,6 +65,25 @@ struct MainButtonStyle: ButtonStyle {
     }
 }
 
+/// A button's words, or a spinner while it works.
+struct BusyLabel: View {
+    let text: String
+    let isBusy: Bool
+
+    init(_ text: String, isBusy: Bool) {
+        self.text = text
+        self.isBusy = isBusy
+    }
+
+    var body: some View {
+        if isBusy {
+            ProgressView().accessibilityLabel(text)
+        } else {
+            Text(text)
+        }
+    }
+}
+
 /// A white pill, for everything else.
 struct PlainPillButtonStyle: ButtonStyle {
     var font = Font.manrope(15, .semibold)

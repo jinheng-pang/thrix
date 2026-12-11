@@ -10,7 +10,8 @@ struct BatchTests {
     private let batch: Batch
 
     init() {
-        batch = Batch(loadPick: library.load)
+        batch = Batch(
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _ in })
     }
 
     @Test func photosStayInTheOrderTheyWerePicked() {
@@ -164,7 +165,8 @@ struct BatchPhotoFileTests {
     private let batch: Batch
 
     init() {
-        batch = Batch(loadPick: library.load)
+        batch = Batch(
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _ in })
         batch.picks = [.jacket]
     }
 

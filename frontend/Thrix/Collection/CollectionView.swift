@@ -222,10 +222,18 @@ private struct LoadingError: Error {}
 
 #Preview("Items") { MainView(account: .preview) }
 #Preview("Loading") {
-    MainView(account: .preview, collection: ItemCollection { try await Task.sleep(for: .seconds(999)); return [] })
+    MainView(
+        account: .preview,
+        collection: .preview { try await Task.sleep(for: .seconds(999)); return [] })
 }
-#Preview("Empty") { MainView(account: .preview, collection: ItemCollection { [] }) }
-#Preview("Failed") { MainView(account: .preview, collection: ItemCollection { throw LoadingError() }) }
+#Preview("Empty") { MainView(account: .preview, collection: .preview { [] }) }
+#Preview("Failed") { MainView(account: .preview, collection: .preview { throw LoadingError() }) }
+
+private extension ItemCollection {
+    static func preview(fetchItems: @escaping () async throws -> [Item]) -> ItemCollection {
+        ItemCollection(fetchItems: fetchItems, saveItems: { _ in })
+    }
+}
 
 private extension Account {
     static let preview = Account(method: .email, email: "mia@example.com")

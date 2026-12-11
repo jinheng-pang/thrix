@@ -1,0 +1,509 @@
+import PhotosUI
+import SwiftUI
+import Testing
+@testable import Thrix
+
+/// What each item in a batch can have besides its main photo.
+@MainActor
+struct NewItemTests {
+    private let library = FakeLibrary()
+    private let batch: Batch
+
+    init() {
+        batch = Batch(
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _ in })
+        batch.picks = [.jacket, .shoes]
+    }
+
+    private var jacket: NewItem { batch.items[0] }
+
+    @Test func extraPhotosBelongToOneItem() {
+        jacket.extraPicks = [.hat]
+        jacket.addExtraShot(.sample)
+        jacket.extraPicks = [.hat, .scarf]
+
+        #expect(jacket.extraPhotos.map(\.pick) == [.hat, nil, .scarf])
+        #expect(batch.items[1].extraPhotos.isEmpty)
+        #expect(batch.photos.map(\.pick) == [.jacket, .shoes])
+    }
+
+    @Test func anExtraPhotoCanBeTakenOut() {
+        jacket.extraPicks = [.hat, .scarf]
+        jacket.removeExtraPhoto(jacket.extraPhotos[0].id)
+
+        #expect(jacket.extraPicks == [.scarf])
+    }
+
+    @Test func anItemHoldsFiveExtraPhotosAtMost() {
+        jacket.extraPicks = [.hat]
+        for _ in 0..<3 { jacket.addExtraShot(.sample) }
+        #expect(!jacket.isFull)
+        #expect(jacket.mostExtraPicks == 2)
+
+        jacket.extraPicks = [.hat, .scarf, .shoes]
+        jacket.addExtraShot(.sample)
+        #expect(jacket.isFull)
+        #expect(jacket.extraPhotos.map(\.pick) == [.hat, nil, nil, nil, .scarf])
+    }
+
+    @Test func anExtraPhotoThatFailsToLoadCanBeTriedAgain() async {
+        jacket.extraPicks = [.hat]
+        await library.failLoading(.hat)
+        #expect(jacket.extraPhotos[0].state == .failed)
+
+        jacket.extraPhotos[0].loadAgain()
+        await library.finishLoading(.hat)
+        #expect(jacket.extraPhotos[0].state == .ready(.sample))
+    }
+
+    @Test func notesStopAtAThousandCharacters() {
+        jacket.notes = String(repeating: "a", count: 1001)
+        jacket.trimNotes()
+        #expect(jacket.notes.count == 1000)
+
+        jacket.notes = "Small hole on the left cuff"
+        jacket.trimNotes()
+        #expect(jacket.notes == "Small hole on the left cuff")
+    }
+
+    @Test func takingOutAPhotoTakesOutItsWholeItem() {
+        jacket.notes = "Jacket"
+        batch.items[1].notes = "Shoes"
+        batch.picks = [.shoes]
+
+        #expect(batch.items.map(\.notes) == ["Shoes"])
+    }
+
+    @Test func notesAndExtraPhotosWouldBeLostForGood() {
+        #expect(!batch.hasAdditions)
+
+        jacket.notes = "Jacket"
+        #expect(batch.hasAdditions)
+
+        jacket.notes = ""
+        jacket.extraPicks = [.hat]
+        #expect(batch.hasAdditions)
+
+        jacket.extraPicks = []
+        #expect(!batch.hasAdditions)
+    }
+}
+
+@MainActor
+struct PhotoCheckTests {
+    private struct Down: Error {}
+
+    private let library = FakeLibrary()
+    private let check = FakePhotoCheck()
+    private let batch: Batch
+
+    /// Two items, on the upload page.
+    init() async {
+        batch = Batch(loadPick: library.load, checkPhoto: check.check, saveItems: { _ in })
+        batch.picks = [.jacket, .shoes]
+        await library.finishLoading(.jacket)
+        await library.finishLoading(.shoes)
+        batch.checkPhotos()
+    }
+
+    private var jacket: NewItem { batch.items[0] }
+    private var shoes: NewItem { batch.items[1] }
+
+    @Test func photosArentCheckedInThePicker() async {
+        let other = FakePhotoCheck()
+        let picker = Batch(loadPick: library.load, checkPhoto: other.check, saveItems: { _ in })
+        picker.picks = [.jacket]
+        await library.finishLoading(.jacket)
+        picker.addShot(.sample)
+        for _ in 0..<10 { await Task.yield() }
+
+        #expect(other.count == 0)
+        #expect(picker.photos.map(\.check) == [.notStarted, .notStarted])
+    }
+
+    @Test func eachPhotoPassesOrFails() async {
+        #expect(batch.photos.map(\.check) == [.checking, .checking])
+
+        await check.pass()
+        await check.fail(.severalGarments)
+
+        #expect(batch.photos.map(\.check) == [.passed, .failed(.severalGarments)])
+        #expect(batch.items.map(\.hasProblem) == [false, true])
+    }
+
+    @Test func comingBackOnlyChecksNewPhotos() async {
+        await check.pass()
+        await check.fail(.blurry)
+
+        // Back to the picker for another photo, then on again.
+        batch.addShot(.sample)
+        batch.checkPhotos()
+        await check.pass()
+
+        #expect(check.count == 3)
+        #expect(batch.photos.map(\.check) == [.passed, .failed(.blurry), .passed])
+    }
+
+    @Test func comingBackDoesntStartACheckTwice() async {
+        batch.checkPhotos()
+        await check.pass()
+        await check.pass()
+
+        #expect(check.count == 2)
+    }
+
+    @Test func extraPhotosAreCheckedOnceTheyLoad() async {
+        await check.pass()
+        await check.pass()
+
+        jacket.extraPicks = [.hat]
+        #expect(jacket.extraPhotos[0].check == .notStarted)
+        await library.finishLoading(.hat)
+        #expect(jacket.extraPhotos[0].check == .checking)
+
+        await check.pass()
+        #expect(jacket.extraPhotos[0].check == .passed)
+    }
+
+    @Test func extraShotsAreCheckedStraightAway() {
+        jacket.addExtraShot(.sample)
+
+        #expect(jacket.extraPhotos[0].check == .checking)
+    }
+
+    @Test func anExtraPhotoThatLoadsOnTheSecondTryIsChecked() async {
+        jacket.extraPicks = [.hat]
+        await library.failLoading(.hat)
+        #expect(jacket.hasProblem)
+
+        jacket.extraPhotos[0].loadAgain()
+        await library.finishLoading(.hat)
+
+        #expect(jacket.extraPhotos[0].check == .checking)
+        #expect(!jacket.hasProblem)
+    }
+
+    @Test func removingABadExtraPhotoFixesItsItem() async {
+        await check.pass()
+        await check.pass()
+        jacket.addExtraShot(.sample)
+        await check.fail(.dark)
+        #expect(jacket.hasProblem)
+        #expect(jacket.mainPhoto.check == .passed)
+
+        jacket.removeExtraPhoto(jacket.extraPhotos[0].id)
+
+        #expect(!jacket.hasProblem)
+    }
+
+    @Test func notBeingCheckedIsntThePhotosFault() async {
+        await check.breakDown(URLError(.notConnectedToInternet))
+        await check.breakDown(Down())
+
+        #expect(batch.photos.map(\.check) == [.unavailable(.offline), .unavailable(.down)])
+        #expect(batch.items.map(\.hasProblem) == [false, false])
+
+        // It stays that way until they try again.
+        batch.checkPhotos()
+        #expect(batch.photos.map(\.check) == [.unavailable(.offline), .unavailable(.down)])
+    }
+
+    @Test func onlyUncheckedPhotosAreTriedAgain() async {
+        await check.pass()
+        await check.breakDown(Down())
+
+        batch.checkAgain()
+        #expect(batch.photos.map(\.check) == [.passed, .checking])
+
+        await check.fail(.folded)
+        #expect(batch.photos.map(\.check) == [.passed, .failed(.folded)])
+        #expect(check.count == 3)
+    }
+
+    @Test func extraPhotosAreTriedAgainToo() async {
+        await check.pass()
+        await check.pass()
+        shoes.addExtraShot(.sample)
+        await check.breakDown(Down())
+
+        batch.checkAgain()
+        await check.pass()
+
+        #expect(shoes.extraPhotos[0].check == .passed)
+    }
+
+    // MARK: Replacing a main photo
+
+    @Test func replacingAPhotoKeepsTheRestOfItsItem() async {
+        await check.fail(.cutOff)
+        jacket.notes = "Jacket"
+        jacket.addExtraShot(.sample)
+        let id = jacket.id
+
+        #expect(batch.replacePhoto(of: jacket, with: .hat))
+        await library.finishLoading(.hat)
+
+        #expect(batch.picks == [.hat, .shoes])
+        #expect(jacket.id == id)
+        #expect(jacket.notes == "Jacket")
+        #expect(jacket.extraPhotos.count == 1)
+        #expect(jacket.mainPhoto.check == .checking)
+        #expect(!jacket.hasProblem)
+    }
+
+    @Test func aShotCanReplaceAPhoto() async {
+        await check.fail(.cutOff)
+        batch.replacePhoto(of: jacket, withShot: .sample)
+
+        #expect(batch.picks == [.shoes])
+        #expect(batch.items.count == 2)
+        #expect(jacket.mainPhoto.check == .checking)
+    }
+
+    @Test func cantReplaceWithAPhotoAlreadyInTheBatch() async {
+        await check.fail(.cutOff)
+        shoes.extraPicks = [.scarf]
+
+        #expect(!batch.replacePhoto(of: jacket, with: .shoes))
+        #expect(!batch.replacePhoto(of: jacket, with: .jacket))
+        #expect(!batch.replacePhoto(of: jacket, with: .scarf))
+
+        #expect(batch.picks == [.jacket, .shoes])
+        #expect(jacket.mainPhoto.check == .failed(.cutOff))
+    }
+
+    @Test(arguments: [
+        (PhotoProblem.severalGarments, "This photo shows more than one item"),
+        (.noGarment, "We can't see an item in this photo"),
+        (.folded, "This item is folded. Lay it flat or hang it up"),
+        (.cutOff, "Part of this item is cut off"),
+        (.blurry, "This photo is too blurry"),
+        (.dark, "This photo is too dark"),
+    ])
+    func eachProblemIsExplained(_ problem: PhotoProblem, _ message: String) {
+        #expect(problem.message == message)
+    }
+}
+
+@MainActor
+struct RemovingItemsTests {
+    private let batch: Batch
+
+    init() {
+        batch = Batch(
+            loadPick: FakeLibrary().load, checkPhoto: FakePhotoCheck().check, saveItems: { _ in })
+        batch.picks = [.jacket, .shoes, .hat]
+        for (item, notes) in zip(batch.items, ["Jacket", "Shoes", "Hat"]) { item.notes = notes }
+    }
+
+    @Test func removingAnItemDeselectsItsPhoto() {
+        batch.remove(batch.items[1])
+
+        #expect(batch.picks == [.jacket, .hat])
+    }
+
+    @Test func undoPutsTheItemBackInItsPlace() {
+        batch.remove(batch.items[1])
+        #expect(batch.removedItem?.notes == "Shoes")
+
+        batch.undoRemove()
+
+        #expect(batch.items.map(\.notes) == ["Jacket", "Shoes", "Hat"])
+        #expect(batch.removedItem == nil)
+    }
+
+    @Test func undoPutsTheLastItemBack() {
+        batch.remove(batch.items[2])
+        batch.undoRemove()
+
+        #expect(batch.items.map(\.notes) == ["Jacket", "Shoes", "Hat"])
+    }
+
+    @Test func onlyTheLatestRemovalCanBeUndone() {
+        batch.remove(batch.items[0])
+        batch.remove(batch.items[0])
+        batch.undoRemove()
+        batch.undoRemove()
+
+        #expect(batch.items.map(\.notes) == ["Shoes", "Hat"])
+    }
+
+    @Test func afterAWhileItCantBeUndone() {
+        batch.remove(batch.items[0])
+        batch.forgetRemovedItem()
+        batch.undoRemove()
+
+        #expect(batch.items.map(\.notes) == ["Shoes", "Hat"])
+    }
+}
+
+/// The button at the bottom of the upload page.
+@MainActor
+struct NextStepTests {
+    private struct Down: Error {}
+
+    private let check = FakePhotoCheck()
+    private let saving = FakeSaving()
+    private let batch: Batch
+
+    init() {
+        batch = Batch(loadPick: FakeLibrary().load, checkPhoto: check.check, saveItems: saving.save)
+        for _ in 0..<3 { batch.addShot(.sample) }
+        batch.checkPhotos()
+    }
+
+    private func passAll() async {
+        for _ in 0..<3 { await check.pass() }
+    }
+
+    @Test func waitsForEveryPhotoToBeChecked() async {
+        await check.pass()
+        await check.pass()
+        #expect(batch.nextStep == .checking)
+        #expect(batch.nextStep.label == "Checking photos…")
+
+        await check.pass()
+        #expect(batch.nextStep == .save(itemCount: 3))
+        #expect(batch.nextStep.label == "Save 3 items")
+    }
+
+    @Test func namesASingleItem() async {
+        await passAll()
+        batch.remove(batch.items[0])
+        batch.remove(batch.items[0])
+
+        #expect(batch.nextStep.label == "Save 1 item")
+    }
+
+    @Test func anExtraPhotoMustBeCheckedToo() async {
+        await passAll()
+        batch.items[1].addExtraShot(.sample)
+        #expect(batch.nextStep == .checking)
+
+        await check.pass()
+        #expect(batch.nextStep == .save(itemCount: 3))
+    }
+
+    @Test func badPhotosComeBeforeEverythingElse() async {
+        await check.pass()
+        await check.breakDown(Down())
+        await check.fail(.blurry)
+        #expect(batch.nextStep == .fix(photoCount: 1))
+        #expect(batch.nextStep.label == "Fix 1 photo")
+        #expect(batch.nextStep.problem == nil)
+        #expect(batch.firstItemWithProblem === batch.items[2])
+
+        batch.items[0].addExtraShot(.sample)
+        await check.fail(.dark)
+        #expect(batch.nextStep.label == "Fix 2 photos")
+        #expect(batch.firstItemWithProblem === batch.items[0])
+    }
+
+    @Test func uncheckedPhotosComeBeforeOnesStillBeingChecked() async {
+        await check.breakDown(Down())
+        #expect(batch.nextStep == .checkAgain(.down))
+        #expect(batch.nextStep.label == "Try again")
+        #expect(batch.nextStep.problem == "Couldn't check your photos.")
+
+        batch.checkAgain()
+        #expect(batch.nextStep == .checking)
+    }
+
+    @Test func saysWhenPhotosCantBeCheckedOffline() async {
+        await check.breakDown(Down())
+        await check.breakDown(URLError(.notConnectedToInternet))
+
+        #expect(batch.nextStep.problem == "You're offline. Connect and try again.")
+    }
+
+    @Test func savesEveryItemInOrder() async {
+        await passAll()
+        batch.items[0].notes = "First"
+        batch.items[0].addExtraShot(.sample)
+        await check.pass()
+        batch.items[2].notes = "Last"
+
+        #expect(await batch.save())
+
+        #expect(saving.saved.map(\.notes) == ["First", "", "Last"])
+        #expect(saving.saved.map(\.extraPhotos.count) == [1, 0, 0])
+    }
+
+    @Test func cantSaveUntilEveryPhotoPasses() async {
+        await check.pass()
+        await check.pass()
+        #expect(await !batch.save())
+
+        await check.fail(.folded)
+        #expect(await !batch.save())
+        #expect(saving.saved.isEmpty)
+    }
+
+    @Test func showsItsSaving() async {
+        await passAll()
+        saving.onSave = { [batch] in #expect(batch.nextStep == .saving) }
+
+        #expect(await batch.save())
+        #expect(saving.saved.count == 3)
+    }
+
+    @Test func keepsEverythingWhenSavingFails() async {
+        await passAll()
+        batch.items[0].notes = "First"
+        let items = batch.items.map(\.id)
+        saving.error = Down()
+
+        #expect(await !batch.save())
+
+        #expect(batch.items.map(\.id) == items)
+        #expect(batch.items[0].notes == "First")
+        #expect(batch.nextStep == .saveAgain(.down))
+        #expect(batch.nextStep.label == "Try again")
+        #expect(batch.nextStep.problem == "Couldn't save your items.")
+
+        saving.error = nil
+        #expect(await batch.save())
+        // The same items, so they're never saved twice.
+        #expect(saving.saved.map(\.id) == items)
+    }
+
+    @Test func saysWhenItCantSaveOffline() async {
+        await passAll()
+        saving.error = URLError(.notConnectedToInternet)
+        _ = await batch.save()
+
+        #expect(batch.nextStep.problem == "You're offline. Connect and try again.")
+    }
+
+    @Test func checkingComesBeforeAFailedSave() async {
+        await passAll()
+        saving.error = Down()
+        _ = await batch.save()
+
+        batch.items[0].addExtraShot(.sample)
+        #expect(batch.nextStep == .checking)
+    }
+
+    @Test func aRemovedItemCantComeBackOnceSaving() async {
+        await passAll()
+        batch.remove(batch.items[0])
+        _ = await batch.save()
+
+        #expect(batch.removedItem == nil)
+        #expect(saving.saved.count == 2)
+    }
+}
+
+/// Where items are saved.
+@MainActor
+final class FakeSaving {
+    var error: Error?
+    var onSave: () -> Void = {}
+    private(set) var saved: [Item] = []
+
+    func save(_ items: [Item]) async throws {
+        onSave()
+        if let error { throw error }
+        saved += items
+    }
+}

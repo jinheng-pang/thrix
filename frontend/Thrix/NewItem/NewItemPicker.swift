@@ -4,17 +4,22 @@ import SwiftUI
 /// Where a batch starts: choosing photos, each of which becomes its own item.
 struct NewItemPicker: View {
     let onClose: () -> Void
+    let onSaved: () -> Void
 
-    @Environment(\.openURL) private var openURL
-    @State private var batch = Batch(loadPick: LoadedPhoto.load)
-    @State private var isTakingPhoto = false
+    @State private var batch: Batch
+    @State private var isOpeningCamera = false
     @State private var isPastPicking = false
-    @State private var message: Message?
+    @State private var isDiscarding = false
 
-    private enum Message: Identifiable {
-        case cameraIsOff, discard
-
-        var id: Self { self }
+    init(
+        saveItems: @escaping ([Item]) async throws -> Void,
+        onClose: @escaping () -> Void, onSaved: @escaping () -> Void
+    ) {
+        self.onClose = onClose
+        self.onSaved = onSaved
+        _batch = State(
+            initialValue: Batch(
+                loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check, saveItems: saveItems))
     }
 
     var body: some View {
@@ -31,22 +36,11 @@ struct NewItemPicker: View {
             .ignoresSafeArea(.keyboard)
             .toolbar(.hidden)
             .navigationDestination(isPresented: $isPastPicking) {
-                ComingSoonPage(title: "Upload")
+                UploadPage(batch: batch, onSaved: onSaved)
             }
         }
-        .fullScreenCover(isPresented: $isTakingPhoto) {
-            CameraView { shot in
-                if let shot { batch.addShot(shot) }
-                isTakingPhoto = false
-            }
-            .ignoresSafeArea()
-        }
-        .sheet(item: $message) { message in
-            switch message {
-            case .cameraIsOff: cameraIsOffMessage
-            case .discard: discardMessage
-            }
-        }
+        .camera(isOpening: $isOpeningCamera, onShot: batch.addShot)
+        .sheet(isPresented: $isDiscarding) { discardMessage }
     }
 
     private var header: some View {
@@ -125,13 +119,7 @@ struct NewItemPicker: View {
 
     private var cameraButton: some View {
         Button {
-            Task {
-                if await CameraView.askForAccess() {
-                    isTakingPhoto = true
-                } else {
-                    message = .cameraIsOff
-                }
-            }
+            isOpeningCamera = true
         } label: {
             Image(systemName: "camera")
         }
@@ -168,41 +156,25 @@ struct NewItemPicker: View {
         .ignoresSafeArea(edges: .bottom)
     }
 
-    private var cameraIsOffMessage: some View {
-        MessageSheet(
-            title: "Camera access is off",
-            text: "Turn it on in Settings to take photos here. "
-                + "You can still pick photos from your library."
-        ) {
-            Button("Open Settings") {
-                message = nil
-                if let settings = URL(string: UIApplication.openSettingsURLString) {
-                    openURL(settings)
-                }
-            }
-            .buttonStyle(MainButtonStyle(height: 56))
-            Button("Not now") { message = nil }
-                .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, border: .clear))
-        }
-    }
-
     private var discardMessage: some View {
         MessageSheet(
-            title: "Discard your photos?",
-            text: "Photos taken here aren't saved to your phone, so they'll be gone for good."
+            title: batch.hasAdditions ? "Discard your items?" : "Discard your photos?",
+            text: batch.hasAdditions
+                ? "Photos taken here and anything you've added will be gone for good."
+                : "Photos taken here aren't saved to your phone, so they'll be gone for good."
         ) {
             Button("Discard", role: .destructive, action: onClose)
                 .buttonStyle(
                     PlainPillButtonStyle(
                         font: .button, height: 56, color: .danger, border: .dangerOutline))
-            Button("Keep picking") { message = nil }
+            Button(batch.hasAdditions ? "Keep going" : "Keep picking") { isDiscarding = false }
                 .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, border: .clear))
         }
     }
 
     private func close() {
-        if batch.hasShots {
-            message = .discard
+        if batch.hasShots || batch.hasAdditions {
+            isDiscarding = true
         } else {
             onClose()
         }
@@ -210,5 +182,5 @@ struct NewItemPicker: View {
 }
 
 #if DEBUG
-#Preview { NewItemPicker {} }
+#Preview { NewItemPicker(saveItems: { _ in }, onClose: {}, onSaved: {}) }
 #endif
