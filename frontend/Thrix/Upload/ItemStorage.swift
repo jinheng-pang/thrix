@@ -78,6 +78,21 @@ struct ItemStorage {
         try check(reply, expecting: [200, 201])
     }
 
+    /// Every item in the account's collection, in no particular order.
+    func items() async throws -> [SavedItem] {
+        var items: [SavedItem] = []
+        var after: String?
+        repeat {
+            let query = after.map { [URLQueryItem(name: "after", value: $0)] } ?? []
+            let reply = try await backend.call("GET", "/items", query: query)
+            try check(reply, expecting: [200])
+            let page = try SavedItem.decoder.decode(CollectionPage.self, from: reply.data)
+            items += page.items.map(\.saved)
+            after = page.next
+        } while after != nil
+        return items
+    }
+
     // MARK: Steps
 
     private func uploadLinks(_ path: String, _ body: SaveBody) async throws -> [UploadLink] {
@@ -111,6 +126,65 @@ struct ItemStorage {
 }
 
 // MARK: What's sent and received
+
+/// An item as it's kept on AWS.
+struct SavedItem: Equatable, Sendable {
+    let id: UUID
+    let batch: UUID
+    /// When its batch was first saved, the same for every item in it.
+    let loggedAt: Date
+    /// Where it was in its batch, from 0.
+    let position: Int
+    let mainPhoto: UUID
+    /// Where to download the main photo's small copy, for the next hour.
+    let smallPhoto: URL
+    let extraPhotos: [UUID]
+    let notes: String
+
+    /// Reads dates as JavaScript writes them, such as "2026-12-13T10:00:00.000Z".
+    fileprivate static let decoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+            guard let date = try? withFraction.parse(text) ?? Date.ISO8601FormatStyle().parse(text)
+            else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: decoder.codingPath, debugDescription: "Not a date: \(text)"))
+            }
+            return date
+        }
+        return decoder
+    }()
+}
+
+private struct CollectionPage: Decodable {
+    struct Listed: Decodable {
+        struct MainPhoto: Decodable {
+            let id: UUID
+            let small: URL
+        }
+
+        let id: UUID
+        let batch: UUID
+        let loggedAt: Date
+        let position: Int
+        let mainPhoto: MainPhoto
+        let extraPhotos: [UUID]
+        let notes: String
+
+        var saved: SavedItem {
+            SavedItem(
+                id: id, batch: batch, loggedAt: loggedAt, position: position,
+                mainPhoto: mainPhoto.id, smallPhoto: mainPhoto.small, extraPhotos: extraPhotos,
+                notes: notes)
+        }
+    }
+
+    let items: [Listed]
+    /// Marks where the next page starts, if there may be one.
+    let next: String?
+}
 
 /// The batch as the backend reads it.
 private struct SaveBody: Encodable {

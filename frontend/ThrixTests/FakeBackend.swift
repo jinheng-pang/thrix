@@ -23,6 +23,12 @@ final class FakeBackend {
 
     /// Saved batches, by ID, each with its items in order.
     private(set) var batches: [UUID: [[String: Any]]] = [:]
+    /// When each batch was first saved.
+    private var logged: [UUID: Date] = [:]
+    /// How many items come in each page of the collection.
+    var pageSize = 100
+    /// When the next batch is saved.
+    var now = Date(timeIntervalSince1970: 1_797_000_000)
 
     private let s3: FakeS3
 
@@ -55,6 +61,9 @@ final class FakeBackend {
             ? UUID(uuidString: path[2]) : nil
         if method == "GET", path == ["me"] {
             return respond(to: request, 200, ["account": "account-123"])
+        }
+        if method == "GET", path == ["items"] {
+            return respond(to: request, list(after: request.url!.query()))
         }
         if method == "POST", let batch, path.count == 4, path[3] == "uploads" {
             return respond(to: request, uploads(batch, items(in: request)))
@@ -91,7 +100,37 @@ final class FakeBackend {
         let isNew = batches[batch] == nil
         loggedToday += items.count - (batches[batch]?.count ?? 0)
         batches[batch] = items
+        if isNew { logged[batch] = now }
         return (isNew ? 201 : 200, ["items": items])
+    }
+
+    private nonisolated(unsafe) static let javaScriptTime = {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return format
+    }()
+
+    /// One page of the collection, in no particular order: here, the newest last.
+    private func list(after query: String?) -> (Int, [String: Any]) {
+        let all = batches.sorted { logged[$0.key]! < logged[$1.key]! }.flatMap { batch, items in
+            items.enumerated().map { position, item -> [String: Any] in
+                let main = item["mainPhoto"] as? String ?? ""
+                return [
+                    "id": item["id"] ?? "", "batch": batch.uuidString.lowercased(),
+                    // As JavaScript writes it, such as "2026-12-13T10:00:00.000Z".
+                    "loggedAt": Self.javaScriptTime.string(from: logged[batch]!),
+                    "position": position, "extraPhotos": item["extraPhotos"] ?? [],
+                    "notes": item["notes"] ?? "",
+                    "mainPhoto": ["id": main, "small": FakeS3.url.appending(path: Self.key(main, "small")).absoluteString],
+                ]
+            }
+        }
+        let marker = query.flatMap { URLComponents(string: "?\($0)")?.queryItems?.first { $0.name == "after" } }
+        let start = marker?.value.flatMap(Int.init) ?? 0
+        let page = Array(all.dropFirst(start).prefix(pageSize))
+        var reply: [String: Any] = ["items": page]
+        if start + page.count < all.count { reply["next"] = String(start + page.count) }
+        return (200, reply)
     }
 
     private func fits(_ batch: UUID, _ items: [[String: Any]]) -> Bool {

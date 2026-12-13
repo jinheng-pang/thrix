@@ -115,4 +115,40 @@ struct ItemStorageTests {
         await #expect(throws: URLError.self) { try await storage.save(try coatAndScarf()) { _, _ in } }
         #expect(phone.api.batches.isEmpty)
     }
+
+    // MARK: The collection
+
+    @Test func fetchesEverySavedItem() async throws {
+        let batch = try coatAndScarf()
+        phone.api.now = Date(timeIntervalSince1970: 1_797_000_000.25)
+        try await storage.save(batch) { _, _ in }
+
+        let items = try await storage.items()
+
+        let coat = try #require(items.first { $0.id == batch.items[0].id })
+        let scarf = try #require(items.first { $0.id == batch.items[1].id })
+        #expect(items.count == 2)
+        #expect(coat.batch == batch.id && scarf.batch == batch.id)
+        #expect((coat.position, scarf.position) == (0, 1))
+        #expect(coat.loggedAt == Date(timeIntervalSince1970: 1_797_000_000.25))
+        #expect(coat.loggedAt == scarf.loggedAt)
+        #expect(coat.notes == "Wool, $12")
+        #expect(coat.mainPhoto == batch.items[0].mainPhoto.id)
+        #expect(coat.extraPhotos == [batch.items[0].extraPhotos[0].id])
+        #expect(coat.smallPhoto.path().hasSuffix(FakeBackend.key(coat.mainPhoto, "small")))
+    }
+
+    @Test func fetchesEveryPage() async throws {
+        phone.api.pageSize = 1
+        try await storage.save(try coatAndScarf()) { _, _ in }
+        try await storage.save(try coatAndScarf()) { _, _ in }
+
+        let items = try await storage.items()
+
+        #expect(Set(items.map(\.id)).count == 4)
+    }
+
+    @Test func anEmptyCollection() async throws {
+        #expect(try await storage.items().isEmpty)
+    }
 }
