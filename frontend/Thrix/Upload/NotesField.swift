@@ -2,7 +2,7 @@ import SwiftUI
 
 /// An item's notes, in a box that grows with them.
 struct NotesField: View {
-    @Bindable var item: NewItem
+    @Binding var notes: String
     let isTyping: FocusState<Bool>.Binding
     /// Called as they add to the end, when the box may grow behind the keyboard.
     let onAdd: () -> Void
@@ -12,12 +12,12 @@ struct NotesField: View {
             HStack {
                 FieldHeading("Notes")
                 Spacer()
-                if let count = item.notesCount {
+                if let count = NotesLimit.count(notes) {
                     Text(count).font(.small).foregroundStyle(Color.muted)
                 }
             }
             TextField(
-                "Notes", text: $item.notes,
+                "Notes", text: $notes,
                 prompt: Text("Where you found it, price, size…").foregroundStyle(Color.muted),
                 axis: .vertical
             )
@@ -35,8 +35,9 @@ struct NotesField: View {
             .onTapGesture { isTyping.wrappedValue = true }
         }
         // Not as they change: the box would keep showing what was cut.
-        .onChange(of: item.notes) { old, new in
-            item.limitNotes(was: old)
+        .onChange(of: notes) { old, new in
+            let cut = NotesLimit.cut(new, was: old)
+            if cut != new { notes = cut }
             if isTyping.wrappedValue, new.hasPrefix(old) { onAdd() }
         }
     }

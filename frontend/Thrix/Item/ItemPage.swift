@@ -6,12 +6,23 @@ struct ItemPage: View {
     let collection: ItemCollection
     /// The item as it was when it was tapped.
     let opened: Item
+    /// Called once it's deleted on the edit page.
+    var onDeleted: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     /// Which photo is showing, shared with the full-screen viewer.
     @State private var index = 0
     @State private var isViewing = false
     @State private var isEditing = false
+    /// Why the edit page closed, if the item went with it.
+    @State private var leftEditing: LeftEditing?
+
+    private enum LeftEditing {
+        /// Deleted on the edit page.
+        case deleted
+        /// Deleted on another phone, found when the edit was saved.
+        case gone
+    }
     /// The best copy of each photo so far, by photo ID.
     @State private var loaded: [UUID: UIImage] = [:]
     /// Photos that couldn't be downloaded.
@@ -46,7 +57,28 @@ struct ItemPage: View {
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
-        .navigationDestination(isPresented: $isEditing) { ComingSoonPage(title: "Edit item") }
+        // The edit page closes before this page does, rather than both at once.
+        .fullScreenCover(
+            isPresented: $isEditing,
+            onDismiss: {
+                switch leftEditing {
+                case .deleted: onDeleted()
+                case .gone: dismiss()
+                case nil: break
+                }
+            }
+        ) {
+            EditItemPage(
+                collection: collection, item: item,
+                onDeleted: {
+                    leftEditing = .deleted
+                    isEditing = false
+                },
+                onGone: {
+                    leftEditing = .gone
+                    isEditing = false
+                })
+        }
         .fullScreenCover(isPresented: $isViewing) {
             // An alert raised while this is still closing wouldn't show.
             if wasDeletedWhileViewing { isDeleted = true }

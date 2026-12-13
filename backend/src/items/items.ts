@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type DynamoDBDocumentClient, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { type Writes, writeTogether } from "../transactions";
-import type { NewItem } from "./batch";
+import { type Edit, isId, type NewItem } from "./batch";
 
 const PAGE_SIZE = 100;
 
@@ -18,8 +18,16 @@ export interface Item extends NewItem {
 export interface SavedBatch {
   items: Pick<NewItem, "id" | "mainPhoto" | "extraPhotos">[];
   loggedAt: string;
-  /** Changes at every save, so two saves of one batch can't both replace the same one. */
+  /** Items deleted since, which saving the batch again mustn't bring back. */
+  deleted?: string[];
+  /** Changes at every write, so two writes to one batch can't both replace the same one. */
   version: string;
+}
+
+/** The items of a batch, leaving out any deleted since it was saved. */
+export function notDeleted<T extends Pick<NewItem, "id">>(items: T[], before: SavedBatch | undefined): T[] {
+  const deleted = new Set(before?.deleted?.map((id) => id.toLowerCase()));
+  return items.filter(({ id }) => !deleted.has(id.toLowerCase()));
 }
 
 /** Why a save didn't happen. */
@@ -68,11 +76,14 @@ export class Items {
     before: SavedBatch | undefined,
     cap: number,
   ): Promise<{ saved: Item[] } | { refused: Refusal }> {
+    // Items deleted since an earlier try stay deleted.
+    items = notDeleted(items, before);
     const loggedAt = before?.loggedAt ?? new Date().toISOString();
     const saved = items.map((item, position) => ({ ...item, batch, loggedAt, position }));
     const record: SavedBatch = {
       items: items.map(({ id, mainPhoto, extraPhotos }) => ({ id, mainPhoto, extraPhotos })),
       loggedAt,
+      ...(before?.deleted && { deleted: before.deleted }),
       version: randomUUID(),
     };
     const kept = new Set(items.map(({ id }) => id));
@@ -131,12 +142,117 @@ export class Items {
     return { saved };
   }
 
-  /** One of the account's items, if it has it. */
-  async get(account: string, id: string): Promise<Item | undefined> {
+  /**
+   * One of the account's items, if it has it. Anyone else's item, or a deleted one, or an
+   * ID that isn't one, looks the same as one that never was.
+   */
+  async get(account: string, id: string, { consistent = false } = {}): Promise<Item | undefined> {
+    if (!isId(id)) return undefined;
     const { Item } = await this.db.send(
-      new GetCommand({ TableName: this.table, Key: { account, sk: `item#${id}` } }),
+      new GetCommand({
+        TableName: this.table,
+        Key: { account, sk: `item#${id}` },
+        ConsistentRead: consistent,
+      }),
     );
     return Item && toItem(Item);
+  }
+
+  /**
+   * Deletes one of the account's items, and says what it was. Says nothing if it had no
+   * such item. Its batch's record notes it, so saving the batch again can't bring it back.
+   */
+  async delete(account: string, id: string): Promise<Item | undefined> {
+    for (let tries = 1; ; tries++) {
+      const read = await this.withBatch(account, id);
+      if (!read) return undefined;
+      const { item, batch } = read;
+      const deleted = await this.rewrite(account, item, batch, {
+        item: undefined,
+        batch: batch && {
+          ...batch,
+          items: batch.items.filter((kept) => kept.id !== item.id),
+          deleted: [...(batch.deleted ?? []), item.id],
+        },
+      });
+      if (deleted) return item;
+      // The item or its batch changed in the meantime, so look again.
+      if (tries === 10) throw new Error("The item kept changing while it was deleted");
+    }
+  }
+
+  /**
+   * Edits an item, as long as it's still as `before` was when the edit was checked.
+   * Says "changed" if it isn't, and nothing if the account no longer has it.
+   */
+  async edit(account: string, before: Item, edit: Edit): Promise<Item | "changed" | undefined> {
+    const read = await this.withBatch(account, before.id);
+    if (!read) return undefined;
+    const { item, batch } = read;
+    if (item.extraPhotos.join() !== before.extraPhotos.join()) return "changed";
+
+    const edited: Item = { ...item, ...edit };
+    const saved = await this.rewrite(account, item, batch, {
+      item: edited,
+      // The record knows each item's photos, so saving the batch again deletes the right ones.
+      batch: batch && {
+        ...batch,
+        items: batch.items.map((kept) =>
+          kept.id === item.id ? { ...kept, extraPhotos: edit.extraPhotos } : kept,
+        ),
+      },
+    });
+    return saved ? edited : "changed";
+  }
+
+  /**
+   * An item, and its batch's record if it has one. The record is read first, and every
+   * write to an item changes it, so a write that needs the record unchanged can't miss
+   * a change to the item either.
+   */
+  private async withBatch(account: string, id: string) {
+    const first = await this.get(account, id, { consistent: true });
+    if (!first) return undefined;
+    const batch = await this.batch(account, first.batch);
+    const item = await this.get(account, id, { consistent: true });
+    return item && { item, batch };
+  }
+
+  /**
+   * Replaces an item and its batch's record together, as `after` has them, unless the item
+   * has gone or the record has changed since `before`. No item after means it's deleted.
+   * Says whether it did.
+   */
+  private async rewrite(
+    account: string,
+    item: Item,
+    before: SavedBatch | undefined,
+    after: { item: Item | undefined; batch: SavedBatch | undefined },
+  ): Promise<boolean> {
+    const key = { account, sk: `item#${item.id}` };
+    const stillThere = {
+      ConditionExpression: "#batch = :batch",
+      ExpressionAttributeNames: { "#batch": "batch" },
+      ExpressionAttributeValues: { ":batch": item.batch },
+    };
+    const writes: Writes = [
+      after.item
+        ? { Put: { TableName: this.table, Item: { ...key, ...after.item }, ...stillThere } }
+        : { Delete: { TableName: this.table, Key: key, ...stillThere } },
+    ];
+    if (before && after.batch) {
+      writes.push({
+        Put: {
+          TableName: this.table,
+          Item: { account, sk: `batch#${item.batch}`, ...after.batch, version: randomUUID() },
+          ConditionExpression: "#version = :version",
+          ExpressionAttributeNames: { "#version": "version" },
+          ExpressionAttributeValues: { ":version": before.version },
+        },
+      });
+    }
+    const refused = await writeTogether(this.db, writes);
+    return !refused.some(Boolean);
   }
 
   /**

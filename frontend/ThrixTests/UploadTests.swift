@@ -60,7 +60,7 @@ struct NewItemTests {
     private func type(_ notes: String) {
         let old = jacket.notes
         jacket.notes = notes
-        jacket.limitNotes(was: old)
+        jacket.notes = NotesLimit.cut(jacket.notes, was: old)
     }
 
     @Test func notesStopAtAThousandCharacters() {
@@ -84,13 +84,13 @@ struct NewItemTests {
 
     @Test func countsTheLastHundredCharacters() {
         type(String(repeating: "a", count: 899))
-        #expect(jacket.notesCount == nil)
+        #expect(NotesLimit.count(jacket.notes) == nil)
 
         type(String(repeating: "a", count: 950))
-        #expect(jacket.notesCount == "950 / 1,000")
+        #expect(NotesLimit.count(jacket.notes) == "950 / 1,000")
 
         type(String(repeating: "a", count: 1001))
-        #expect(jacket.notesCount == "1,000 / 1,000")
+        #expect(NotesLimit.count(jacket.notes) == "1,000 / 1,000")
     }
 
     @Test func takingOutAPhotoTakesOutItsWholeItem() {

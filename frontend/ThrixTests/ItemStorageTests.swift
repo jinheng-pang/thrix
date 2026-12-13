@@ -210,4 +210,60 @@ struct ItemStorageTests {
 
         await #expect(throws: URLError.self) { try await storage.item(batch.items[0].id) }
     }
+
+    // MARK: Editing and deleting
+
+    @Test func editsAnItemSendingOnlyItsNewPhotos() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let coat = batch.items[0]
+        let back = coat.extraPhotos[0].id
+        let label = BatchToSave.Photo(id: UUID(), file: try TestPhotos.file(width: 3000, height: 4000))
+        let sent = phone.s3.posts.count
+
+        let edited = try #require(
+            try await storage.edit(coat.id, to: EditToSave(extraPhotos: [.new(label), .kept(back)], notes: "Wool, $10")))
+
+        #expect(edited.item.extraPhotos == [label.id, back])
+        #expect(edited.item.notes == "Wool, $10")
+        #expect(Set(edited.fullSize.keys) == [coat.mainPhoto.id, label.id, back])
+        #expect(phone.s3.posts.count == sent + 1)
+        #expect(phone.s3.has(label.id, "full"))
+        let fetched = try #require(try await storage.item(coat.id))
+        #expect(fetched.item.extraPhotos == [label.id, back])
+    }
+
+    @Test func anEditOfAnItemDeletedElsewhereIsNothing() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let coat = batch.items[0]
+        try await storage.delete(coat.id)
+
+        #expect(try await storage.edit(coat.id, to: EditToSave(extraPhotos: [], notes: "")) == nil)
+    }
+
+    @Test func deletesAnItemAndItsPhotos() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let coat = batch.items[0]
+
+        try await storage.delete(coat.id)
+
+        #expect(try await storage.item(coat.id) == nil)
+        #expect(try await storage.items().map(\.id) == [batch.items[1].id])
+        #expect(!phone.s3.has(coat.mainPhoto.id, "full"))
+        // Deleting it again counts as done.
+        try await storage.delete(coat.id)
+    }
+
+    @Test func saysWhenAnItemCantBeEditedOrDeleted() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        phone.api.offline = true
+
+        await #expect(throws: URLError.self) {
+            try await storage.edit(batch.items[0].id, to: EditToSave(extraPhotos: [], notes: ""))
+        }
+        await #expect(throws: URLError.self) { try await storage.delete(batch.items[0].id) }
+    }
 }

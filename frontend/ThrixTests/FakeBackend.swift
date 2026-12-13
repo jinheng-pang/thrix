@@ -70,6 +70,16 @@ final class FakeBackend {
         if method == "GET", path.count == 2, path[0] == "items", hasItemRoute {
             return respond(to: request, item(path[1]))
         }
+        if method == "POST", path.count == 3, path[0] == "items", path[2] == "uploads", path[1] != "batches" {
+            return respond(to: request, editUploads(path[1], edit(in: request)))
+        }
+        if method == "PUT", path.count == 2, path[0] == "items" {
+            return respond(to: request, saveEdit(path[1], edit(in: request)))
+        }
+        if method == "DELETE", path.count == 2, path[0] == "items" {
+            deleteItem(path[1])
+            return respond(to: request, 204, [:])
+        }
         if method == "POST", let batch, path.count == 4, path[3] == "uploads" {
             return respond(to: request, uploads(batch, items(in: request)))
         }
@@ -154,6 +164,65 @@ final class FakeBackend {
             return (200, listed(batch, position).merging(["fullSize": fullSize]) { $1 })
         }
         return (404, ["error": "Not found"])
+    }
+
+    /// Where an item is, by its ID as the app sends it.
+    private func find(_ id: String) -> (batch: UUID, position: Int)? {
+        for (batch, items) in batches {
+            if let position = items.firstIndex(where: { $0["id"] as? String == id.lowercased() }) {
+                return (batch, position)
+            }
+        }
+        return nil
+    }
+
+    private func editUploads(_ id: String, _ edit: [String: Any]) -> (Int, [String: Any]) {
+        guard let (batch, position) = find(id) else { return (404, ["error": "Not found"]) }
+        let had = batches[batch]![position]["extraPhotos"] as? [String] ?? []
+        let links = (edit["extraPhotos"] as? [String] ?? [])
+            .filter { !had.contains($0) && !s3.files.keys.contains(Self.key($0, "full")) }
+            .map { photo in
+                [
+                    "photo": photo, "copy": "full", "url": FakeS3.url.absoluteString,
+                    "fields": [
+                        "key": Self.key(photo, "full"), "Content-Type": "image/jpeg",
+                        "tagging": "<Tagging>unsaved</Tagging>", "Policy": "allowed",
+                    ],
+                ]
+            }
+        return (200, ["uploads": links])
+    }
+
+    private func saveEdit(_ id: String, _ edit: [String: Any]) -> (Int, [String: Any]) {
+        guard let (batch, position) = find(id) else { return (404, ["error": "Not found"]) }
+        let extras = edit["extraPhotos"] as? [String] ?? []
+        let missing = extras.filter { !s3.files.keys.contains(Self.key($0, "full")) }
+        if !missing.isEmpty {
+            return (409, ["error": "Some photos haven't arrived",
+                          "missing": missing.map { ["photo": $0, "copy": "full"] }])
+        }
+        let had = batches[batch]![position]["extraPhotos"] as? [String] ?? []
+        for removed in had where !extras.contains(removed) { s3.remove(Self.key(removed, "full")) }
+        batches[batch]![position]["extraPhotos"] = extras
+        batches[batch]![position]["notes"] = edit["notes"] ?? ""
+        return item(id)
+    }
+
+    /// Deletes an item and its photos. One that isn't there counts as done.
+    func deleteItem(_ id: String) {
+        guard let (batch, position) = find(id) else { return }
+        let item = batches[batch]!.remove(at: position)
+        let main = item["mainPhoto"] as? String ?? ""
+        for key in [Self.key(main, "full"), Self.key(main, "small")]
+            + (item["extraPhotos"] as? [String] ?? []).map({ Self.key($0, "full") })
+        {
+            s3.remove(key)
+        }
+    }
+
+    private func edit(in request: URLRequest) -> [String: Any] {
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        return body as? [String: Any] ?? [:]
     }
 
     private static func link(_ photo: String, _ copy: String) -> String {

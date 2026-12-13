@@ -241,6 +241,7 @@ extension ItemCollection {
             copy: SampleItems.copy(),
             fullPhotos: FullPhotos(folder: .temporaryDirectory.appending(path: "FullPhotos-\(UUID())")),
             fetchItems: fetchItems, fetchItem: { _ in throw LoadingError() }, saveItems: { _, _ in .now },
+            editItem: { _, _ in throw LoadingError() }, deleteItem: { _ in throw LoadingError() },
             downloadPhoto: { _ in throw LoadingError() }, downloadFullPhoto: { _ in throw LoadingError() },
             isSignedIn: { true })
     }

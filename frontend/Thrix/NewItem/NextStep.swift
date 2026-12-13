@@ -37,10 +37,11 @@ enum NextStep: Equatable {
     }
 }
 
-/// Why a batch wasn't saved.
+/// Why a batch or an edit wasn't saved, or an item wasn't deleted.
 enum SaveFailure: Equatable {
     case offline, down
-    /// It would have gone over the most items an account can log in a day.
+    /// It would have gone over the most items an account can log in a day. Only a batch
+    /// can.
     case dailyCap(Int)
 
     init(_ error: Error) {

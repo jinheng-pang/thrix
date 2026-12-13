@@ -1,7 +1,7 @@
 import { accountId, json } from "../http";
 import * as aws from "./aws";
 import { type BatchEvent, capReached, readBatch, type Settings } from "./batch";
-import type { Items, SavedBatch } from "./items";
+import { type Items, notDeleted, type SavedBatch } from "./items";
 import { copiesOf, type ItemPhotos, type PhotoCopy } from "./photos";
 
 /** PUT /items/batches/{batch} */
@@ -12,7 +12,8 @@ export function saveHandler(items: Items, photos: ItemPhotos, settings: Settings
     const batch = readBatch(id, event.body);
     if ("problem" in batch) return json(400, { error: batch.problem });
 
-    const copies = copiesOf(batch);
+    // Items deleted since an earlier try won't be saved, so their photos aren't needed.
+    const copies = copiesOf(notDeleted(batch, await items.batch(account, id)));
     const missing = await photos.missing(account, copies);
     if (missing.length > 0) return json(409, { error: "Some photos haven't arrived", missing });
 
@@ -42,7 +43,7 @@ export function saveHandler(items: Items, photos: ItemPhotos, settings: Settings
     }
 
     // The items are saved, so this mustn't turn into an error the app would retry.
-    await photos.remove(account, without(saved, copies)).catch((error) => {
+    await photos.remove(account, without(saved, copiesOf(result.saved))).catch((error) => {
       console.error("Couldn't delete the photos of items a batch no longer has", error);
     });
     return json(before ? 200 : 201, { items: result.saved });

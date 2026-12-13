@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { CreateTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { NewItem } from "../items/batch";
+import { deleteHandler } from "../items/delete";
+import { editHandler, editUploadsHandler } from "../items/edit";
 import { getHandler } from "../items/get";
 import { Items } from "../items/items";
 import { listHandler } from "../items/list";
@@ -30,6 +32,12 @@ export function newBatch(count = 1, { extraPhotos = 0, notes = "" } = {}): TestB
   };
 }
 
+/** What an edit sends: the item's extra photos and notes as they should be now. */
+export interface TestChange {
+  extraPhotos: string[];
+  notes: string;
+}
+
 interface Upload {
   url: string;
   fields: Record<string, string>;
@@ -45,6 +53,14 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
   const save = saveHandler(items, photos, { dailyCap });
   const list = listHandler(items, photos);
   const get = getHandler(items, photos);
+  const remove = deleteHandler(items, photos);
+  const editUploads = editUploadsHandler(items, photos);
+  const edit = editHandler(items, photos);
+  const editRequest = (account: string, id: string, change: TestChange) => ({
+    ...signedIn(account),
+    pathParameters: { id },
+    body: JSON.stringify(change),
+  });
 
   const request = (account: string, batch: string, body: string) => ({
     ...signedIn(account),
@@ -53,7 +69,7 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
   });
   const reply = ({ statusCode, body }: { statusCode?: number; body?: string }) => ({
     httpStatus: statusCode,
-    ...JSON.parse(body!),
+    ...(body ? JSON.parse(body) : {}),
   });
 
   const endpoint = {
@@ -96,6 +112,28 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
     /** The app asks for one item, to show on its page. */
     async get(id: string, account = "mia") {
       return reply(await get({ ...signedIn(account), pathParameters: { id } }));
+    },
+
+    /** The app asks for upload links for an edit's new extra photos. */
+    async editUploads(id: string, change: TestChange, account = "mia") {
+      return reply(await editUploads(editRequest(account, id, change)));
+    },
+
+    /** The app saves an edit. */
+    async saveEdit(id: string, change: TestChange, account = "mia") {
+      return reply(await edit(editRequest(account, id, change)));
+    },
+
+    /** Everything Save changes does: asks for links, sends the photos, then saves. */
+    async edit(id: string, change: TestChange, account = "mia") {
+      const { uploads } = await endpoint.editUploads(id, change, account);
+      for (const upload of uploads ?? []) endpoint.upload(upload);
+      return endpoint.saveEdit(id, change, account);
+    },
+
+    /** The app deletes one item. */
+    async delete(id: string, account = "mia") {
+      return reply(await remove({ ...signedIn(account), pathParameters: { id } }));
     },
   };
   return endpoint;

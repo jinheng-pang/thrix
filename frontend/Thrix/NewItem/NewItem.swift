@@ -6,7 +6,6 @@ import SwiftUI
 @MainActor @Observable
 final class NewItem: Identifiable {
     static let extraPhotoLimit = 5
-    static let notesLimit = 1000
 
     let id = UUID()
     private(set) var mainPhoto: NewPhoto
@@ -97,24 +96,6 @@ final class NewItem: Identifiable {
                 photo.loaded.map { BatchToSave.Photo(id: photo.id, file: $0.original) }
             },
             notes: notes)
-    }
-
-    /// Shows how many characters the notes have, near the limit.
-    var notesCount: String? {
-        guard notes.count > Self.notesLimit - 100 else { return nil }
-        return "\(notes.count.formatted()) / \(Self.notesLimit.formatted())"
-    }
-
-    /// If the notes are now over the limit, cuts short what was just typed or pasted.
-    func limitNotes(was old: String) {
-        guard notes.count > Self.notesLimit else { return }
-        let new = Array(notes), old = Array(old)
-        let start = zip(new, old).prefix(while: ==).count
-        let sameEnd = zip(new.reversed(), old.reversed()).prefix(while: ==).count
-        let end = min(sameEnd, old.count - start)
-        let added = new[start..<(new.count - end)]
-        let room = Self.notesLimit - start - end
-        notes = String(new.prefix(start) + added.prefix(max(0, room)) + new.suffix(end))
     }
 }
 

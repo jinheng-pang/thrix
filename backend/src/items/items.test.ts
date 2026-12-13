@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { itemsEndpoint, newBatch, type TestBatch } from "../testing/items";
+import { itemsEndpoint, newBatch, type TestBatch, type TestChange } from "../testing/items";
 
 type Endpoint = Awaited<ReturnType<typeof itemsEndpoint>>;
 
@@ -420,5 +420,229 @@ describe("Getting one item", () => {
     const id = await make(endpoint);
 
     expect(await endpoint.get(id, "mia")).toEqual({ httpStatus: 404, error: "Not found" });
+  });
+});
+
+describe("Editing an item", () => {
+  test("changes its notes and extra photos, keeping new photos and deleting removed ones", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 2, notes: "Vinnies" });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const [removed, kept] = item.extraPhotos;
+    const added = randomUUID();
+
+    const edited = await endpoint.edit(item.id, { extraPhotos: [kept, added], notes: "Vinnies, $8" });
+
+    // It gives back the item as the item page gets it.
+    const { httpStatus, ...shown } = await endpoint.get(item.id);
+    expect(edited).toEqual({ httpStatus: 200, ...shown });
+    expect(shown).toMatchObject({
+      extraPhotos: [kept, added],
+      notes: "Vinnies, $8",
+      mainPhoto: { id: item.mainPhoto },
+      loggedAt: "2026-12-13T10:00:00.000Z",
+    });
+    const keys = [...endpoint.photos.keys()];
+    expect(keys.some((key) => key.includes(removed))).toBe(false);
+    expect(endpoint.tags.get(`items/mia/${added}`)).toEqual({});
+  });
+
+  test("only gives upload links for new extra photos, marked as unsaved", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 1 });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const added = randomUUID();
+
+    const { httpStatus, uploads } = await endpoint.editUploads(item.id, {
+      extraPhotos: [item.extraPhotos[0], added],
+      notes: "",
+    });
+
+    expect(httpStatus).toBe(200);
+    expect(uploads).toMatchObject([{ photo: added, copy: "full", fields: { key: `items/mia/${added}` } }]);
+    endpoint.upload(uploads[0]);
+    expect(endpoint.tags.get(`items/mia/${added}`)).toEqual({ unsaved: "yes" });
+  });
+
+  test.each<[string, (item: TestBatch["items"][number]) => unknown]>([
+    ["more than 5 extra photos", () => ({ extraPhotos: newBatch(1, { extraPhotos: 6 }).items[0].extraPhotos, notes: "" })],
+    ["notes over 1,000 characters", (item) => ({ extraPhotos: item.extraPhotos, notes: "👍🏽".repeat(1001) })],
+    ["the main photo as an extra one", (item) => ({ extraPhotos: [item.mainPhoto], notes: "" })],
+    ["a photo used twice", () => {
+      const photo = randomUUID();
+      return { extraPhotos: [photo, photo.toUpperCase()], notes: "" };
+    }],
+    ["a photo ID that isn't a UUID", () => ({ extraPhotos: ["../someone-else"], notes: "" })],
+    ["no notes", (item) => ({ extraPhotos: item.extraPhotos })],
+  ])("is refused with %s, and changes nothing", async (_, make) => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 1, notes: "Vinnies" });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const change = make(item) as TestChange;
+
+    expect((await endpoint.editUploads(item.id, change)).httpStatus).toBe(400);
+    expect((await endpoint.saveEdit(item.id, change)).httpStatus).toBe(400);
+    expect(await endpoint.get(item.id)).toMatchObject({ extraPhotos: item.extraPhotos, notes: "Vinnies" });
+  });
+
+  test("takes 5 extra photos and notes of 1,000 characters", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch();
+    await endpoint.log(batch);
+    const change = { extraPhotos: newBatch(1, { extraPhotos: 5 }).items[0].extraPhotos, notes: "👍🏽".repeat(1000) };
+
+    expect((await endpoint.edit(batch.items[0].id, change)).httpStatus).toBe(200);
+  });
+
+  test("saves nothing until every new photo has arrived", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { notes: "Vinnies" });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const added = randomUUID();
+
+    const saved = await endpoint.saveEdit(item.id, { extraPhotos: [added], notes: "Changed" });
+
+    expect(saved).toMatchObject({ httpStatus: 409, missing: [{ photo: added, copy: "full" }] });
+    expect(await endpoint.get(item.id)).toMatchObject({ extraPhotos: [], notes: "Vinnies" });
+  });
+
+  test.each<[string, (endpoint: Endpoint) => Promise<string>]>([
+    ["another account's item", async (endpoint) => {
+      const batch = newBatch();
+      await endpoint.log(batch, "leo");
+      return batch.items[0].id;
+    }],
+    ["a deleted item", async (endpoint) => {
+      const batch = newBatch();
+      await endpoint.log(batch, "mia");
+      await endpoint.delete(batch.items[0].id, "mia");
+      return batch.items[0].id;
+    }],
+    ["an ID that isn't a UUID", async () => "../batch#1"],
+  ])("says not found for %s", async (_, make) => {
+    const endpoint = await itemsEndpoint();
+    const id = await make(endpoint);
+    const change = { extraPhotos: [], notes: "Mine now" };
+
+    expect(await endpoint.editUploads(id, change, "mia")).toEqual({ httpStatus: 404, error: "Not found" });
+    expect(await endpoint.saveEdit(id, change, "mia")).toEqual({ httpStatus: 404, error: "Not found" });
+    expect((await endpoint.list("leo")).items.map(({ notes }: any) => notes)).not.toContain("Mine now");
+  });
+
+  test("saved on two phones at the same moment never leaves the item without a photo it has", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 1 });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const [kept] = item.extraPhotos;
+    const added = randomUUID();
+    const { uploads } = await endpoint.editUploads(item.id, { extraPhotos: [kept, added], notes: "" });
+    endpoint.upload(uploads[0]);
+
+    const saves = await Promise.all([
+      endpoint.saveEdit(item.id, { extraPhotos: [], notes: "Phone A" }),
+      endpoint.saveEdit(item.id, { extraPhotos: [kept, added], notes: "Phone B" }),
+    ]);
+
+    expect(saves.map(({ httpStatus }) => httpStatus)).toContain(200);
+    const { extraPhotos } = await endpoint.get(item.id);
+    for (const photo of extraPhotos) expect(endpoint.photos.has(`items/mia/${photo}`)).toBe(true);
+  });
+
+  test("treats a photo ID in other letter case as a new photo, as S3 does", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 1 });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const shouted = item.extraPhotos[0].toUpperCase();
+
+    const saved = await endpoint.saveEdit(item.id, { extraPhotos: [shouted], notes: "" });
+
+    expect(saved).toMatchObject({ httpStatus: 409, missing: [{ photo: shouted }] });
+  });
+
+  test("keeps the batch's record up to date, so saving the batch again deletes the right photos", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(2);
+    await endpoint.log(batch);
+    const [edited, kept] = batch.items;
+    const added = randomUUID();
+    await endpoint.edit(edited.id, { extraPhotos: [added], notes: "" });
+
+    await endpoint.log({ ...batch, items: [kept] });
+
+    expect([...endpoint.photos.keys()].some((key) => key.includes(added))).toBe(false);
+  });
+});
+
+describe("Deleting an item", () => {
+  test("takes it out of the collection, and deletes all its photos", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(2, { extraPhotos: 2 });
+    await endpoint.log(batch);
+    const [gone, kept] = batch.items;
+
+    const deleted = await endpoint.delete(gone.id);
+
+    expect(deleted).toEqual({ httpStatus: 204 });
+    const { items } = await endpoint.list();
+    expect(items.map(({ id }: any) => id)).toEqual([kept.id]);
+    expect((await endpoint.get(gone.id)).httpStatus).toBe(404);
+    const left = [...endpoint.photos.keys()];
+    expect(left).toHaveLength(4);
+    for (const photo of [gone.mainPhoto, ...gone.extraPhotos]) {
+      expect(left.some((key) => key.includes(photo))).toBe(false);
+    }
+  });
+
+  test("counts as done when it's already gone", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch();
+    await endpoint.log(batch);
+    await endpoint.delete(batch.items[0].id);
+
+    expect(await endpoint.delete(batch.items[0].id)).toEqual({ httpStatus: 204 });
+    expect(await endpoint.delete("not-a-uuid")).toEqual({ httpStatus: 204 });
+  });
+
+  test("leaves another account's item alone, and looks the same as one that isn't there", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch();
+    await endpoint.log(batch, "leo");
+
+    expect(await endpoint.delete(batch.items[0].id, "mia")).toEqual({ httpStatus: 204 });
+    expect((await endpoint.list("leo")).items).toHaveLength(1);
+    expect(endpoint.photos.size).toBe(2);
+  });
+
+  test("stops an old save of its batch, tried again, from bringing it back", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(2, { extraPhotos: 1 });
+    await endpoint.log(batch);
+    const [gone, kept] = batch.items;
+    await endpoint.delete(gone.id);
+
+    const again = await endpoint.log(batch);
+
+    expect(again.httpStatus).toBe(200);
+    expect(again.items.map(({ id }: any) => id)).toEqual([kept.id]);
+    expect((await endpoint.list()).items.map(({ id }: any) => id)).toEqual([kept.id]);
+    expect([...endpoint.photos.keys()].some((key) => key.includes(gone.mainPhoto))).toBe(false);
+  });
+
+  test("doesn't give back its place in the daily cap", async () => {
+    const endpoint = await itemsEndpoint({ dailyCap: 2 });
+    const batch = newBatch(2);
+    await endpoint.log(batch);
+
+    await endpoint.delete(batch.items[0].id);
+
+    expect((await endpoint.uploads(newBatch(1))).httpStatus).toBe(429);
+    // Nor does trying the old save again use it up twice.
+    expect((await endpoint.log(batch)).httpStatus).toBe(200);
   });
 });
