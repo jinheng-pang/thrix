@@ -173,3 +173,42 @@ describe("Prettify", () => {
     });
   });
 });
+
+describe("Items", () => {
+  test("have their three routes", () => {
+    for (const route of ["POST /items/batches/{batch}/uploads", "PUT /items/batches/{batch}", "GET /items"]) {
+      template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: route });
+    }
+  });
+
+  test("are kept by account, with 35 days of backups", () => {
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      KeySchema: [
+        { AttributeName: "account", KeyType: "HASH" },
+        { AttributeName: "sk", KeyType: "RANGE" },
+      ],
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+    });
+  });
+
+  test("have photos from failed saves cleared after 2 days", () => {
+    template.hasResourceProperties("AWS::S3::Bucket", {
+      LifecycleConfiguration: {
+        Rules: [
+          {
+            Prefix: "items/",
+            TagFilters: [{ Key: "unsaved", Value: "yes" }],
+            ExpirationInDays: 2,
+            Status: "Enabled",
+          },
+        ],
+      },
+    });
+  });
+
+  test("allows 100 a day per account", () => {
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: { Variables: { DAILY_ITEM_CAP: "100" } },
+    });
+  });
+});

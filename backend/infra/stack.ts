@@ -30,6 +30,9 @@ import type { Construct } from "constructs";
 /** Caps count in UTC: one account's month, and everyone's day. */
 const PRETTIFY = { model: "gemini-nano-banana-3", monthCap: 20, dayCap: 100 };
 
+/** The most items one account can log in a UTC day. */
+const ITEMS = { dailyCap: 100 };
+
 export class ThrixStack extends Stack {
   constructor(scope: Construct, id: string) {
     super(scope, id, { env: { region: "ap-southeast-2" } });
@@ -53,15 +56,26 @@ export class ThrixStack extends Stack {
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration("MeIntegration", this.handler("Me")),
     });
-    this.prettify(api);
-  }
 
-  /** Prettifies photos with Gemini, in the background because it's slow. */
-  private prettify(api: HttpApi) {
+    // Prettify's photos and items' photos, under different prefixes.
     const photos = new Bucket(this, "Photos", {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
+      lifecycleRules: [
+        {
+          // Item photos are tagged like this until their batch is saved (src/items/photos.ts).
+          prefix: "items/",
+          tagFilters: { unsaved: "yes" },
+          expiration: Duration.days(2),
+        },
+      ],
     });
+    this.prettify(api, photos);
+    this.items(api, photos);
+  }
+
+  /** Prettifies photos with Gemini, in the background because it's slow. */
+  private prettify(api: HttpApi, photos: Bucket) {
     const jobs = new Table(this, "PrettifyJobs", {
       partitionKey: { name: "id", type: AttributeType.STRING },
       billingMode: BillingMode.PAY_PER_REQUEST,
@@ -158,6 +172,63 @@ export class ThrixStack extends Stack {
       schedule: Schedule.rate(Duration.minutes(5)),
       targets: [new LambdaFunction(expire)],
     });
+  }
+
+  /** Saves batches of items and lists them. Their photos go straight from the app to S3. */
+  private items(api: HttpApi, photos: Bucket) {
+    const table = new Table(this, "Items", {
+      partitionKey: { name: "account", type: AttributeType.STRING },
+      sortKey: { name: "sk", type: AttributeType.STRING },
+      billingMode: BillingMode.PAY_PER_REQUEST,
+      // Backups to go back to from any moment in the last 35 days.
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+    });
+    const environment = {
+      ITEMS_TABLE: table.tableName,
+      PHOTOS_BUCKET: photos.bucketName,
+      DAILY_ITEM_CAP: String(ITEMS.dailyCap),
+    };
+    const route = (path: string, method: HttpMethod, fn: NodejsFunction) =>
+      api.addRoutes({
+        path,
+        methods: [method],
+        integration: new HttpLambdaIntegration(`${fn.node.id}Integration`, fn),
+      });
+
+    // Reading includes listing the bucket, without which S3 says a photo that hasn't
+    // arrived is forbidden rather than missing.
+    const uploads = this.handler("ItemUploads", "items/uploads", {
+      environment,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    table.grantReadData(uploads);
+    photos.grantRead(uploads, "items/*");
+    // The links let the app upload, and tag, as this function.
+    photos.grantPut(uploads, "items/*");
+    route("/items/batches/{batch}/uploads", HttpMethod.POST, uploads);
+
+    // Up to 70 photos to look at and untag, inside API Gateway's 30 seconds.
+    const save = this.handler("SaveItems", "items/save", {
+      environment,
+      timeout: Duration.seconds(28),
+      memorySize: 512,
+    });
+    table.grantReadWriteData(save);
+    photos.grantRead(save, "items/*");
+    photos.grantPut(save, "items/*");
+    // Also covers taking tags off.
+    photos.grantDelete(save, "items/*");
+    route("/items/batches/{batch}", HttpMethod.PUT, save);
+
+    const list = this.handler("ListItems", "items/list", {
+      environment,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    table.grantReadData(list);
+    photos.grantRead(list, "items/*");
+    route("/items", HttpMethod.GET, list);
   }
 
   /** Where people sign up and sign in, with Google or an emailed code. */
