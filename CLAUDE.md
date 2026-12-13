@@ -51,25 +51,25 @@ npm run typecheck && npm test && npm run synth
 
 `npm test` needs Docker Desktop running, for a local copy of DynamoDB.
 
-`npm run deploy` creates real, billable AWS resources. I run it myself (see below).
+`npm run deploy` creates real, billable AWS resources. Ask me before running it (see below).
 
 ## Testing: I test on my phone, you write the tests
 
 - If I can try a feature on my phone, don't test it yourself in the simulator. Give me a short checklist of what to tap and what should happen, then wait for my results.
 - You focus on unit and integration tests.
 
-## DevOps and AWS: I do it, you guide
+## DevOps and AWS: you do it, I do the console
 
-I'm an AWS beginner and want to learn, so for anything DevOps or AWS (console, CLI, deploys, CI/CD, and infrastructure code such as `backend/infra/`), don't do it for me:
+For anything DevOps or AWS:
 
-- Give me one step at a time: what it's for in plain words, then the click path, command or code for me to do. Wait until I've done it.
-- You can read files and run read-only checks to guide me or check my work.
-- Only do a step yourself if I ask you to do that step.
+- You do the work: infrastructure code such as `backend/infra/`, CI/CD, scripts and CLI commands, and the checks (typecheck, tests, synth).
+- I only do what has to be done in the AWS console or another website. Give me those one step at a time: what it's for in plain words, then the click path. Wait until I've done it.
+- Ask me before running `npm run deploy` or anything else that creates or changes real AWS resources.
 
 ## Planned stack
 
 - **App:** SwiftUI + SwiftData, iOS 17+, no third-party packages. Sign-in uses Apple's `ASWebAuthenticationSession` with Cognito, not Amplify (it pulls in 30 packages and 3 GB).
-- **Backend (AWS):** TypeScript Lambda functions with no web framework (API Gateway does the routing), deployed with CDK. Cognito, S3 (direct upload by presigned URL), SQS, Aurora Serverless Postgres (DynamoDB for Prettify jobs)
+- **Backend (AWS):** TypeScript Lambda functions with no web framework (API Gateway does the routing), deployed with CDK. Cognito, S3 (direct upload by presigned URL), SQS, DynamoDB (items and Prettify jobs)
 - **AI:** a cheap vision model on Bedrock for the photo check; Gemini Nano Banana 3 for Prettify
 
 Prettify is about 90% of running cost, so it has a hard cap per user. The Gemini API key stays in SSM Parameter Store, never in the app.

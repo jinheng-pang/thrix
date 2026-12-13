@@ -13,19 +13,27 @@ A way to get into an **account**: Apple, Google or email.
 _Avoid_: Provider, login
 
 **Item**:
-One garment that someone has logged, with a **main photo**, optional extra photos and notes.
+One garment that someone has logged, with a **main photo**, optional **extra photos** and notes.
 _Avoid_: Find, piece, product, log
 
 **Main photo**:
 The photo an **item** was logged with, which stands for it in the **collection**.
 _Avoid_: Cover, thumbnail
 
+**Extra photo**:
+Another photo of an **item**, such as its back, label or a flaw. Never **prettified**.
+_Avoid_: Secondary photo, attachment
+
+**Photo check**:
+The check that a photo is good enough to log, made once for each photo. A **main photo** must clearly show one whole garment; an **extra photo** only has to be clear.
+_Avoid_: Validation, scan
+
 **Prettify**:
 To have AI clean up the background and light of a **main photo** while leaving the garment itself unchanged. The result is the **prettified photo**.
 _Avoid_: Enhance, clean up, edit (which means changing an **item**)
 
 **Original**:
-The **main photo** as it was taken, always kept alongside any **prettified photo**.
+The **main photo** before it was **prettified**, always kept alongside any **prettified photo**.
 _Avoid_: Raw, source, before
 
 **Prettify cap**:
@@ -39,3 +47,7 @@ _Avoid_: Home, album, closet, library
 **Batch**:
 The **items** logged together in one go, each starting from one picked or taken photo.
 _Avoid_: Haul (a shopping trip, which comes later), upload, set
+
+**Date logged**:
+When an **item**'s **batch** was first saved, the same for every item in it. It never changes, even when the item is edited.
+_Avoid_: Created, uploaded, added
