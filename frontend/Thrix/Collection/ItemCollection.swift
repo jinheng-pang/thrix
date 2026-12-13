@@ -159,13 +159,12 @@ final class ItemCollection {
     }
 
     private func download(_ item: Item) async -> UIImage? {
-        // Links last an hour, so an older list is fetched again. A list from the phone's copy
-        // may be days old. Offline, that's tried once a minute at most.
-        let isOld = fetchedAt.map { now().timeIntervalSince($0) > 55 * 60 } ?? true
+        // An older list is fetched again. A list from the phone's copy may be days old.
+        // Offline, that's tried once a minute at most.
         let mayAsk = askedForLinks.map { now().timeIntervalSince($0) > 60 } ?? true
         if let loading {
             await loading.value
-        } else if isOld, mayAsk {
+        } else if haveRunOut(linksFrom: fetchedAt), mayAsk {
             askedForLinks = now()
             await load()
         }
@@ -208,6 +207,8 @@ final class ItemCollection {
     }
 
     private func fetchOne(_ id: UUID) async -> Refreshed {
+        // A list already on its way is older than this answer, so it mustn't land after it.
+        if let loading { await loading.value }
         let asked = now()
         let fetched: FetchedItem?
         do { fetched = try await fetchItem(id) } catch { return .unreachable }
@@ -217,11 +218,15 @@ final class ItemCollection {
         guard let fetched else {
             savedHere.removeAll { $0.id == id }
             fullSizeLinks[id] = nil
-            if let saved { take(saved.filter { $0.id != id }) }
+            if let saved, let gone = saved.first(where: { $0.id == id }) {
+                fullPhotos.remove([gone.mainPhoto] + gone.extraPhotos)
+                take(saved.filter { $0.id != id })
+            }
             return .deleted
         }
         fullSizeLinks[id] = (fetched.fullSize, asked)
-        if let saved, saved.contains(where: { $0.id == id && $0 != fetched.item }) {
+        // Only if what's shown changed: the small photo's link is new every time.
+        if let saved, saved.contains(where: { $0.id == id && Item($0) != Item(fetched.item) }) {
             take(saved.map { $0.id == id ? fetched.item : $0 })
         }
         return .current
@@ -239,9 +244,7 @@ final class ItemCollection {
     }
 
     private func downloadFull(_ photo: UUID, of item: Item) async -> UIImage? {
-        // Links last an hour.
-        let isOld = fullSizeLinks[item.id].map { now().timeIntervalSince($0.fetchedAt) > 55 * 60 } ?? true
-        if isOld { await refresh(item) }
+        if haveRunOut(linksFrom: fullSizeLinks[item.id]?.fetchedAt) { await refresh(item) }
         guard let link = fullSizeLinks[item.id]?.links[photo],
             let jpeg = try? await downloadFullPhoto(link),
             // Someone else's photo must never be kept for the next person.
@@ -249,6 +252,11 @@ final class ItemCollection {
         else { return nil }
         fullPhotos.keep(jpeg, of: photo)
         return await fullPhotos.photo(photo)
+    }
+
+    /// Whether download links fetched then have run out, or nearly. They last an hour.
+    private func haveRunOut(linksFrom fetched: Date?) -> Bool {
+        fetched.map { now().timeIntervalSince($0) > 55 * 60 } ?? true
     }
 
     /// Shows these items and keeps them on the phone.

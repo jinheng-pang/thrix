@@ -285,6 +285,7 @@ struct CollectionTests {
         store.items = [deleted, kept]
         let collection = open()
         await collection.load()
+        #expect(await collection.fullPhoto(deleted.extraPhotos[0], of: Item(deleted)) != nil)
         store.items = [kept]
 
         #expect(await collection.refresh(Item(deleted)) == .deleted)
@@ -295,6 +296,27 @@ struct CollectionTests {
         let nextTime = open()
         await nextTime.load()
         #expect(ids(nextTime) == [kept.id])
+        // Its photos go too.
+        #expect(await nextTime.fullPhoto(deleted.extraPhotos[0], of: Item(deleted)) == nil)
+    }
+
+    @Test func aListOnItsWayDoesntBringBackADeletedItem() async throws {
+        let deleted = withExtraPhoto(), kept = withExtraPhoto()
+        store.items = [deleted, kept]
+        let collection = open()
+        await collection.load()
+        // A fetch of the whole list, from before it was deleted.
+        store.holdsFetches = true
+        let listing = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+        store.items = [kept]
+
+        let refreshing = Task { await collection.refresh(Item(deleted)) }
+        await store.answerFetches()
+        await listing.value
+
+        #expect(await refreshing.value == .deleted)
+        #expect(ids(collection) == [kept.id])
     }
 
     @Test func offlineAnItemStaysAsItWas() async throws {

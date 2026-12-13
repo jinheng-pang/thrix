@@ -23,17 +23,12 @@ struct PhotoViewer: View {
                     Group {
                         switch photo.showing {
                         case .photo(let image):
-                            ZoomablePhoto(image: image) { pulled = max(0, $0) } onLetGo: { distance, speed in
-                                if distance > 120 || speed > 900 {
-                                    dismiss()
-                                } else {
-                                    withAnimation(.snappy) { pulled = 0 }
-                                }
-                            }
+                            ZoomablePhoto(image: image, onPull: { pulled = max(0, $0) }, onLetGo: letGo)
                         case .loading:
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.white).pullsDown(onPull: { pulled = $0 }, onLetGo: letGo)
                         case .failed:
-                            CouldntLoad(color: .white) { onTryAgain(photo.photo) }
+                            CouldntLoad(color: .white) { onTryAgain(photo.photoID) }
+                                .pullsDown(onPull: { pulled = $0 }, onLetGo: letGo)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,6 +62,37 @@ struct PhotoViewer: View {
         .statusBarHidden()
         // Pulling down shows the item page through the black.
         .presentationBackground(.clear)
+    }
+
+    /// Closes once pulled far or fast enough, or springs back.
+    private func letGo(distance: CGFloat, speed: CGFloat) {
+        if distance > 120 || speed > 900 {
+            dismiss()
+        } else {
+            withAnimation(.snappy) { pulled = 0 }
+        }
+    }
+}
+
+extension View {
+    /// Pulls down to close, as a photo does, for a page with no photo to show yet.
+    fileprivate func pullsDown(
+        onPull: @escaping (CGFloat) -> Void,
+        onLetGo: @escaping (_ distance: CGFloat, _ speed: CGFloat) -> Void
+    ) -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+            // Alongside the swipe between photos, and only for a mostly downward drag.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { drag in
+                        guard drag.translation.height > abs(drag.translation.width) else { return }
+                        onPull(drag.translation.height)
+                    }
+                    .onEnded { drag in
+                        let isDown = drag.translation.height > abs(drag.translation.width)
+                        onLetGo(isDown ? drag.translation.height : 0, isDown ? drag.velocity.height : 0)
+                    })
     }
 }
 

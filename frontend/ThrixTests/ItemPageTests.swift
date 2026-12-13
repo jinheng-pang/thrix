@@ -13,7 +13,7 @@ struct ItemPageTests {
     @Test func showsTheMainPhotoFirstThenExtraPhotosInOrder() {
         let photos = ItemPagePhotos(item(extraPhotos: [back, label]))
 
-        #expect(photos.all.map(\.photo) == [main, back, label])
+        #expect(photos.all.map(\.photoID) == [main, back, label])
         #expect(photos.all.map(\.spokenName) == ["Main photo", "Extra photo 1 of 2", "Extra photo 2 of 2"])
         #expect(photos.hasDots)
     }
@@ -33,14 +33,19 @@ struct ItemPageTests {
         #expect(photos.all.map(\.showing) == [.loading, .photo(image), .loading])
     }
 
-    @Test func onlyAnExtraPhotoSaysItCouldntLoad() {
+    @Test func theMainPhotoStaysOnItsSmallCopyWhenTheFullSizeCantLoad() {
         let small = UIImage()
 
-        // The main photo stays on its small copy, with no message.
         let photos = ItemPagePhotos(
             item(extraPhotos: [back, label]), loaded: [main: small], failed: [main, back])
 
         #expect(photos.all.map(\.showing) == [.photo(small), .failed, .loading])
+    }
+
+    @Test func aMainPhotoWithNothingToShowSaysItCouldntLoad() {
+        let photos = ItemPagePhotos(item(), failed: [main])
+
+        #expect(photos.all.map(\.showing) == [.failed])
     }
 
     @Test func saysWhenTheItemWasLoggedInThePhonesOwnFormat() {

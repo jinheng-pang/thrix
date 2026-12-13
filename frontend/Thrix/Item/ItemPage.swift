@@ -17,6 +17,8 @@ struct ItemPage: View {
     /// Photos that couldn't be downloaded.
     @State private var failed: Set<UUID> = []
     @State private var isDeleted = false
+    /// Deleted while full screen, so it's said once that has closed.
+    @State private var wasDeletedWhileViewing = false
 
     /// As the collection has it now, which changes if it was changed on another phone.
     private var item: Item { collection.item(opened.id) ?? opened }
@@ -46,14 +48,20 @@ struct ItemPage: View {
         .background(EdgeSwipeBack())
         .navigationDestination(isPresented: $isEditing) { ComingSoonPage(title: "Edit item") }
         .fullScreenCover(isPresented: $isViewing) {
+            // An alert raised while this is still closing wouldn't show.
+            if wasDeletedWhileViewing { isDeleted = true }
+        } content: {
             PhotoViewer(photos: photos, index: $index, onTryAgain: tryAgain)
         }
         .alert("This item has been deleted", isPresented: $isDeleted) {
             Button("OK") { dismiss() }
         }
         .task {
-            if await collection.refresh(opened) == .deleted {
+            guard await collection.refresh(opened) == .deleted else { return }
+            if isViewing {
+                wasDeletedWhileViewing = true
                 isViewing = false
+            } else {
                 isDeleted = true
             }
         }
@@ -74,21 +82,18 @@ struct ItemPage: View {
             for photo in [item.mainPhoto] + item.extraPhotos where !failed.contains(photo) {
                 group.addTask { await (photo, collection.fullPhoto(photo, of: item)) }
             }
-            for await (photo, image) in group {
-                if let image { loaded[photo] = image } else { failed.insert(photo) }
-            }
+            for await (photo, image) in group { show(image, as: photo) }
         }
     }
 
     private func tryAgain(_ photo: UUID) {
         failed.remove(photo)
-        Task {
-            if let image = await collection.fullPhoto(photo, of: item) {
-                loaded[photo] = image
-            } else {
-                failed.insert(photo)
-            }
-        }
+        Task { show(await collection.fullPhoto(photo, of: item), as: photo) }
+    }
+
+    /// A photo full size once it's arrived, or that it couldn't be downloaded.
+    private func show(_ fullSize: UIImage?, as photo: UUID) {
+        if let fullSize { loaded[photo] = fullSize } else { failed.insert(photo) }
     }
 
     private var header: some View {
@@ -154,7 +159,7 @@ private struct PhotoPager: View {
                             case .loading:
                                 EmptyView()
                             case .failed:
-                                CouldntLoad(color: .muted) { onTryAgain(photo.photo) }
+                                CouldntLoad(color: .muted) { onTryAgain(photo.photoID) }
                             }
                         }
                         .clipped()
@@ -237,7 +242,7 @@ extension View {
             .accessibilityAddTraits(.isImage)
             .accessibilityActions {
                 if current.showing == .failed {
-                    Button("Try again") { onTryAgain(current.photo) }
+                    Button("Try again") { onTryAgain(current.photoID) }
                 }
             }
             .modifier(Adjustable(isOn: photos.hasDots, count: photos.all.count, index: index))

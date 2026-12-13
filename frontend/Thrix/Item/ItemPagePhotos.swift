@@ -8,14 +8,15 @@ struct ItemPagePhotos {
         case photo(UIImage)
         /// A grey tile, until it arrives.
         case loading
-        /// An extra photo that couldn't be downloaded, which can be tried again.
+        /// A photo that couldn't be downloaded, which can be tried again. The main photo only
+        /// says so when it has no small copy to show instead.
         case failed
     }
 
     struct Photo: Identifiable {
         /// Where it is, from 0 for the main photo.
         let id: Int
-        let photo: UUID
+        let photoID: UUID
         /// What VoiceOver calls it, such as "Extra photo 1 of 2".
         let spokenName: String
         let showing: Showing
@@ -29,17 +30,17 @@ struct ItemPagePhotos {
         let extras = item.extraPhotos.count
         let photos = [(item.mainPhoto, "Main photo")]
             + item.extraPhotos.enumerated().map { ($1, "Extra photo \($0 + 1) of \(extras)") }
-        all = photos.enumerated().map { index, named in
-            let (photo, name) = named
+        all = photos.enumerated().map { index, photo in
+            let (photoID, spokenName) = photo
             let showing: Showing =
-                if let image = loaded[photo] {
+                if let image = loaded[photoID] {
                     .photo(image)
-                } else if index > 0, failed.contains(photo) {
+                } else if failed.contains(photoID) {
                     .failed
                 } else {
                     .loading
                 }
-            return Photo(id: index, photo: photo, spokenName: name, showing: showing)
+            return Photo(id: index, photoID: photoID, spokenName: spokenName, showing: showing)
         }
     }
 

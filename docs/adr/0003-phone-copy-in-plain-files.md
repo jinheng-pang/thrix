@@ -7,3 +7,5 @@ Nothing stops a write from putting the folder back after a wipe, so everything t
 ## Consequences
 
 The whole list is read and written at once, which is fine for thousands of items but would need rethinking for far more, or for searching on the phone.
+
+Full-size photos, downloaded when an item is opened, are kept the same way in a second folder, under Caches, so iOS can clear them when it needs space. The same wipe empties it, and the same signed-in check comes before each write.
