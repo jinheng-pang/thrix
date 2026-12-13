@@ -182,12 +182,15 @@ describe("Prettify", () => {
 });
 
 describe("Items", () => {
-  test("have their four routes", () => {
+  test("have their seven routes", () => {
     for (const route of [
       "POST /items/batches/{batch}/uploads",
       "PUT /items/batches/{batch}",
       "GET /items",
       "GET /items/{id}",
+      "POST /items/{id}/uploads",
+      "PUT /items/{id}",
+      "DELETE /items/{id}",
     ]) {
       template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: route });
     }

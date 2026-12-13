@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { type DynamoDBDocumentClient, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  type DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+} from "@aws-sdk/lib-dynamodb";
 import { type Writes, writeTogether } from "../transactions";
-import type { NewItem } from "./batch";
+import type { Change, NewItem } from "./batch";
 
 const PAGE_SIZE = 100;
 
@@ -18,8 +22,16 @@ export interface Item extends NewItem {
 export interface SavedBatch {
   items: Pick<NewItem, "id" | "mainPhoto" | "extraPhotos">[];
   loggedAt: string;
-  /** Changes at every save, so two saves of one batch can't both replace the same one. */
+  /** Items deleted since, which saving the batch again mustn't bring back. */
+  deleted?: string[];
+  /** Changes at every write, so two writes to one batch can't both replace the same one. */
   version: string;
+}
+
+/** The items of a batch, leaving out any deleted since it was saved. */
+export function notDeleted<T extends Pick<NewItem, "id">>(items: T[], before: SavedBatch | undefined): T[] {
+  const deleted = new Set(before?.deleted?.map((id) => id.toLowerCase()));
+  return items.filter(({ id }) => !deleted.has(id.toLowerCase()));
 }
 
 /** Why a save didn't happen. */
@@ -68,11 +80,14 @@ export class Items {
     before: SavedBatch | undefined,
     cap: number,
   ): Promise<{ saved: Item[] } | { refused: Refusal }> {
+    // Items deleted since an earlier try stay deleted.
+    items = notDeleted(items, before);
     const loggedAt = before?.loggedAt ?? new Date().toISOString();
     const saved = items.map((item, position) => ({ ...item, batch, loggedAt, position }));
     const record: SavedBatch = {
       items: items.map(({ id, mainPhoto, extraPhotos }) => ({ id, mainPhoto, extraPhotos })),
       loggedAt,
+      ...(before?.deleted && { deleted: before.deleted }),
       version: randomUUID(),
     };
     const kept = new Set(items.map(({ id }) => id));
@@ -132,11 +147,106 @@ export class Items {
   }
 
   /** One of the account's items, if it has it. */
-  async get(account: string, id: string): Promise<Item | undefined> {
+  async get(account: string, id: string, { consistent = false } = {}): Promise<Item | undefined> {
     const { Item } = await this.db.send(
-      new GetCommand({ TableName: this.table, Key: { account, sk: `item#${id}` } }),
+      new GetCommand({
+        TableName: this.table,
+        Key: { account, sk: `item#${id}` },
+        ConsistentRead: consistent,
+      }),
     );
     return Item && toItem(Item);
+  }
+
+  /**
+   * Deletes one of the account's items, and says what it was. Says nothing if it had no
+   * such item. Its batch's record notes it, so saving the batch again can't bring it back.
+   */
+  async delete(account: string, id: string): Promise<Item | undefined> {
+    for (let tries = 1; ; tries++) {
+      const item = await this.get(account, id, { consistent: true });
+      if (!item) return undefined;
+      const before = await this.batch(account, item.batch);
+
+      const writes: Writes = [
+        {
+          Delete: {
+            TableName: this.table,
+            Key: { account, sk: `item#${id}` },
+            ConditionExpression: "#batch = :batch",
+            ExpressionAttributeNames: { "#batch": "batch" },
+            ExpressionAttributeValues: { ":batch": item.batch },
+          },
+        },
+      ];
+      if (before) {
+        writes.push(
+          this.replaceBatch(account, item.batch, before, {
+            ...before,
+            items: before.items.filter((kept) => kept.id !== item.id),
+            deleted: [...(before.deleted ?? []), item.id],
+          }),
+        );
+      }
+      const refused = await writeTogether(this.db, writes);
+      if (!refused.some(Boolean)) return item;
+      // The item or its batch changed in the meantime, so look again.
+      if (tries === 10) throw new Error("The item kept changing while it was deleted");
+    }
+  }
+
+  /**
+   * Changes one of the account's items, and says what it was before and after. Says
+   * nothing if it had no such item. The last edit saved wins.
+   */
+  async edit(account: string, id: string, change: Change): Promise<{ before: Item; after: Item } | undefined> {
+    for (let tries = 1; ; tries++) {
+      const item = await this.get(account, id, { consistent: true });
+      if (!item) return undefined;
+      const after: Item = { ...item, ...change };
+      const before = await this.batch(account, item.batch);
+
+      const writes: Writes = [
+        {
+          Put: {
+            TableName: this.table,
+            Item: { account, sk: `item#${id}`, ...after },
+            ConditionExpression: "#batch = :batch",
+            ExpressionAttributeNames: { "#batch": "batch" },
+            ExpressionAttributeValues: { ":batch": item.batch },
+          },
+        },
+      ];
+      // The batch's record knows each item's photos, so saving the batch again deletes the right ones.
+      // A new version also stops an edit made at the same moment from missing this one's photos.
+      if (before) {
+        writes.push(
+          this.replaceBatch(account, item.batch, before, {
+            ...before,
+            items: before.items.map((saved) =>
+              saved.id === id ? { ...saved, extraPhotos: change.extraPhotos } : saved,
+            ),
+          }),
+        );
+      }
+      const refused = await writeTogether(this.db, writes);
+      if (!refused.some(Boolean)) return { before: item, after };
+      // The item or its batch changed in the meantime, so look again.
+      if (tries === 10) throw new Error("The item kept changing while it was edited");
+    }
+  }
+
+  /** A write that replaces a batch's record, unless it has changed since `before`. */
+  private replaceBatch(account: string, batch: string, before: SavedBatch, after: SavedBatch) {
+    return {
+      Put: {
+        TableName: this.table,
+        Item: { account, sk: `batch#${batch}`, ...after, version: randomUUID() },
+        ConditionExpression: "#version = :version",
+        ExpressionAttributeNames: { "#version": "version" },
+        ExpressionAttributeValues: { ":version": before.version },
+      },
+    };
   }
 
   /**

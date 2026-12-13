@@ -1,7 +1,7 @@
 import { accountId, json } from "../http";
 import * as aws from "./aws";
 import { type BatchEvent, capReached, readBatch, type Settings } from "./batch";
-import type { Items } from "./items";
+import { type Items, notDeleted } from "./items";
 import { copiesOf, type ItemPhotos } from "./photos";
 
 /** POST /items/batches/{batch}/uploads */
@@ -12,11 +12,13 @@ export function uploadsHandler(items: Items, photos: ItemPhotos, settings: Setti
     if ("problem" in batch) return json(400, { error: batch.problem });
 
     const before = await items.batch(account, event.pathParameters.batch);
-    if (!(await items.fits(account, batch.length, before, settings.dailyCap))) {
+    // Items deleted since an earlier try won't be saved again.
+    const kept = notDeleted(batch, before);
+    if (!(await items.fits(account, kept.length, before, settings.dailyCap))) {
       return capReached(settings);
     }
 
-    const copies = await photos.missing(account, copiesOf(batch));
+    const copies = await photos.missing(account, copiesOf(kept));
     const uploads = await Promise.all(
       copies.map(async (copy) => ({ ...copy, ...(await photos.uploadLink(account, copy)) })),
     );

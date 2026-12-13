@@ -177,7 +177,10 @@ export class ThrixStack extends Stack {
     });
   }
 
-  /** Saves batches of items, lists them and gets one. Their photos go straight between the app and S3. */
+  /**
+   * Saves batches of items, lists them, and gets, edits or deletes one. Their photos go
+   * straight between the app and S3.
+   */
   private items(api: HttpApi, photos: Bucket) {
     const table = new Table(this, "Items", {
       partitionKey: { name: "account", type: AttributeType.STRING },
@@ -241,6 +244,38 @@ export class ThrixStack extends Stack {
     table.grantReadData(get);
     photos.grantRead(get, "items/*");
     route("/items/{id}", HttpMethod.GET, get);
+
+    // Edits work like saving a batch: links for new photos first, then the save.
+    const editUploads = this.handler("EditItemUploads", "items/edit", {
+      handler: "uploads",
+      environment,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    table.grantReadData(editUploads);
+    photos.grantRead(editUploads, "items/*");
+    photos.grantPut(editUploads, "items/*");
+    route("/items/{id}/uploads", HttpMethod.POST, editUploads);
+
+    const edit = this.handler("EditItem", "items/edit", {
+      environment,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    table.grantReadWriteData(edit);
+    photos.grantRead(edit, "items/*");
+    photos.grantPut(edit, "items/*");
+    photos.grantDelete(edit, "items/*");
+    route("/items/{id}", HttpMethod.PUT, edit);
+
+    const remove = this.handler("DeleteItem", "items/delete", {
+      environment,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    table.grantReadWriteData(remove);
+    photos.grantDelete(remove, "items/*");
+    route("/items/{id}", HttpMethod.DELETE, remove);
   }
 
   /** Where people sign up and sign in, with Google or an emailed code. */

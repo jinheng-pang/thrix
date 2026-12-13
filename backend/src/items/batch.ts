@@ -58,6 +58,43 @@ export function readBatch(batch: string, body: string | undefined): NewItem[] | 
   return items.map(({ id, mainPhoto, extraPhotos, notes }) => ({ id, mainPhoto, extraPhotos, notes }));
 }
 
+/** What an edit can change: an item's extra photos and notes, as they should be now. */
+export type Change = Pick<NewItem, "extraPhotos" | "notes">;
+
+/**
+ * An edit of `item`, from a request, or what's wrong with it. It has the same limits as
+ * an item in a batch, and can't use the item's main photo as an extra one.
+ */
+export function readChange(
+  body: string | undefined,
+  item: Pick<NewItem, "mainPhoto">,
+): Change | { problem: string } {
+  let change: any;
+  try {
+    change = JSON.parse(body ?? "");
+  } catch {
+    return { problem: "The body isn't JSON" };
+  }
+  if (
+    typeof change !== "object" ||
+    change === null ||
+    !Array.isArray(change.extraPhotos) ||
+    !change.extraPhotos.every(isId) ||
+    typeof change.notes !== "string"
+  ) {
+    return { problem: "An edit needs a list of extra photos and notes" };
+  }
+  const { extraPhotos, notes } = change as Change;
+  if (extraPhotos.length > LIMITS.extraPhotos) {
+    return { problem: `There are more than ${LIMITS.extraPhotos} extra photos` };
+  }
+  if (characters(notes) > LIMITS.notes) return { problem: `The notes are over ${LIMITS.notes} characters` };
+  if (hasRepeats([item.mainPhoto, ...extraPhotos].map((photo) => photo.toLowerCase()))) {
+    return { problem: "A photo is used twice" };
+  }
+  return { extraPhotos, notes };
+}
+
 function isItem(item: any): item is NewItem {
   return (
     typeof item === "object" &&
