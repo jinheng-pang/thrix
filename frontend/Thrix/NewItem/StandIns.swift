@@ -40,7 +40,7 @@ final class StandIns {
     }
 }
 
-/// Opens by holding the upload page's title.
+/// Opens from the bug button at the top right of the upload page.
 struct StandInsMenu: View {
     @Bindable private var standIns = StandIns.shared
 

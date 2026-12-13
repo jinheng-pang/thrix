@@ -58,6 +58,15 @@ struct UploadPage: View {
                 .buttonStyle(IconButtonStyle())
                 .accessibilityLabel("Back")
             Spacer()
+            #if DEBUG
+            Menu { StandInsMenu() } label: {
+                Image(systemName: "ladybug")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 46, height: 46)
+                    .background(.white, in: .circle)
+            }
+            .accessibilityLabel("Test settings")
+            #endif
         }
         .overlay { title }
         .padding(.horizontal, 16)
@@ -68,10 +77,6 @@ struct UploadPage: View {
         Text(batch.items.count > 1 ? "New items" : "New item")
             .font(.title20)
             .accessibilityAddTraits(.isHeader)
-            #if DEBUG
-            .contentShape(.rect)
-            .contextMenu { StandInsMenu() }
-            #endif
     }
 
     // MARK: The bottom of the page
