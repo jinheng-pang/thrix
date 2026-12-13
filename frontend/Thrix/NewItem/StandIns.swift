@@ -12,7 +12,7 @@ final class StandIns {
     }
 
     enum Save: Hashable {
-        case works, fails, isOffline
+        case works, fails, isOffline, overDailyCap
     }
 
     static let shared = StandIns()
@@ -30,12 +30,20 @@ final class StandIns {
         }
     }
 
-    fileprivate func pretendToSave() async throws {
-        try await Task.sleep(for: .seconds(1.5))
+    /// Counts the photos up slowly, as if they were being sent.
+    fileprivate func pretendToSave(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
+        if save == .overDailyCap { throw SaveProblem.dailyCap(100) }
+        let total = batch.items.reduce(0) { $0 + 1 + $1.extraPhotos.count }
+        for done in 0...total {
+            progress(done, total)
+            try await Task.sleep(for: .milliseconds(400))
+            if save != .works, done == total / 2 { break }
+        }
         switch save {
         case .works: return
         case .fails: throw NotBuiltYet()
         case .isOffline: throw URLError(.notConnectedToInternet)
+        case .overDailyCap: throw SaveProblem.dailyCap(100)
         }
     }
 }
@@ -58,6 +66,7 @@ struct StandInsMenu: View {
             Text("Works").tag(StandIns.Save.works)
             Text("Fails").tag(StandIns.Save.fails)
             Text("No internet").tag(StandIns.Save.isOffline)
+            Text("Over the daily cap").tag(StandIns.Save.overDailyCap)
         }
         .pickerStyle(.menu)
     }
@@ -70,8 +79,8 @@ final class StandInItems {
 
     func fetch() async throws -> [Item] { saved + SampleItems.all }
 
-    func save(_ items: [Item]) async throws {
-        try await StandIns.shared.pretendToSave()
+    func save(_ batch: BatchToSave, _ items: [Item], progress: (Int, Int) -> Void) async throws {
+        try await StandIns.shared.pretendToSave(batch, progress: progress)
         saved = items + saved
     }
 }

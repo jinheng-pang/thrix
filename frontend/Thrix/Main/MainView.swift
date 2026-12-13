@@ -40,7 +40,8 @@ struct MainView: View {
         }
         .fullScreenCover(isPresented: $isLogging) {
             NewItemPicker(
-                saveItems: collection.save, onClose: { isLogging = false }, onSaved: showNewItems)
+                saveItems: { try await collection.save($0, $1, progress: $2) },
+                onClose: { isLogging = false }, onSaved: showNewItems)
         }
     }
 

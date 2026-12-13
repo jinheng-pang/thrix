@@ -23,11 +23,11 @@ final class ItemCollection {
     private(set) var state = State.loading
 
     private let fetchItems: () async throws -> [Item]
-    private let saveItems: ([Item]) async throws -> Void
+    private let saveItems: SaveBatch
 
     init(
         fetchItems: @escaping () async throws -> [Item],
-        saveItems: @escaping ([Item]) async throws -> Void
+        saveItems: @escaping SaveBatch
     ) {
         self.fetchItems = fetchItems
         self.saveItems = saveItems
@@ -45,9 +45,11 @@ final class ItemCollection {
         }
     }
 
-    /// Saves new items and puts them first. If that fails, none are saved.
-    func save(_ items: [Item]) async throws {
-        try await saveItems(items)
+    /// Saves a batch and puts its items first. If that fails, none are saved.
+    func save(
+        _ batch: BatchToSave, _ items: [Item], progress: (_ done: Int, _ total: Int) -> Void
+    ) async throws {
+        try await saveItems(batch, items, progress)
         if case .loaded(let older) = state {
             state = .loaded(items + older)
         } else {
@@ -61,10 +63,16 @@ final class ItemCollection {
         let store = StandInItems()
         return ItemCollection(fetchItems: store.fetch, saveItems: store.save)
         #else
-        ItemCollection(fetchItems: { [] }, saveItems: { _ in throw NotBuiltYet() })
+        ItemCollection(fetchItems: { [] }, saveItems: { _, _, _ in throw NotBuiltYet() })
         #endif
     }
 }
+
+/// Saves a batch, shown in the collection as `items`, telling `progress` how many of its
+/// photos are in. Throws if nothing was saved.
+typealias SaveBatch = @MainActor (
+    _ batch: BatchToSave, _ items: [Item], _ progress: (_ done: Int, _ total: Int) -> Void
+) async throws -> Void
 
 /// Something the app can't do yet.
 struct NotBuiltYet: Error {}

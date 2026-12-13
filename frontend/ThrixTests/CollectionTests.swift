@@ -13,7 +13,7 @@ struct CollectionTests {
 
     @Test func showsNewestFirst() async {
         let old = item(daysAgo: 9), new = item(daysAgo: 1)
-        let collection = ItemCollection(fetchItems: { [old, new] }, saveItems: { _ in })
+        let collection = ItemCollection(fetchItems: { [old, new] }, saveItems: { _, _, _ in })
         #expect(collection.state == .loading)
 
         await collection.load()
@@ -26,7 +26,7 @@ struct CollectionTests {
         let collection = ItemCollection {
             if offline { throw Offline() }
             return []
-        } saveItems: { _ in }
+        } saveItems: { _, _, _ in }
         await collection.load()
         #expect(collection.state == .failed)
 
@@ -41,7 +41,7 @@ struct CollectionTests {
         let collection = ItemCollection {
             if offline { throw Offline() }
             return [only]
-        } saveItems: { _ in }
+        } saveItems: { _, _, _ in }
         await collection.load()
 
         offline = true
@@ -117,7 +117,7 @@ private final class FakeItemStore {
         return items
     }
 
-    func save(_ new: [Item]) async throws {
+    func save(_ batch: BatchToSave, _ new: [Item], progress: (Int, Int) -> Void) async throws {
         if isOffline { throw URLError(.notConnectedToInternet) }
         items = new + items
     }
@@ -184,5 +184,12 @@ struct ZoomTests {
         let zoom = Zoom(from: .three, to: .five, progress: 0.5)
         #expect(zoom.settled(velocity: 3) == .three)
         #expect(zoom.settled(velocity: -3) == .five)
+    }
+}
+
+extension ItemCollection {
+    /// Saves items that have no photos to send.
+    fileprivate func save(_ items: [Item]) async throws {
+        try await save(BatchToSave(id: UUID(), items: []), items) { _, _ in }
     }
 }

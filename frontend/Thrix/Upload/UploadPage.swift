@@ -47,7 +47,7 @@ struct UploadPage: View {
         .background(Color.paper)
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
-        .disabled(batch.nextStep == .saving)
+        .disabled(batch.nextStep.isSaving)
         .onAppear { batch.checkPhotos() }
         .onDisappear { batch.forgetRemovedItem() }
     }
@@ -116,7 +116,7 @@ struct UploadPage: View {
             Button(step.label, action: batch.checkAgain)
                 .buttonStyle(PlainPillButtonStyle(font: .button, height: 56))
         case .saving, .checking, .saveAgain, .save:
-            Button(action: save) { BusyLabel(step.label, isBusy: step == .saving) }
+            Button(action: save) { BusyLabel(step.label, isBusy: step.isSaving) }
                 .buttonStyle(MainButtonStyle(height: 56))
                 .disabled(step == .checking)
         }
@@ -184,8 +184,35 @@ struct UploadPage: View {
     }
 
     private func save() {
-        Task {
+        let saving = Task {
             if await batch.save() { onSaved() }
         }
+        // If that's not enough, the save stops and fails, ready to try again.
+        let extraTime = ExtraTime { saving.cancel() }
+        Task {
+            await saving.value
+            extraTime.end()
+        }
+    }
+}
+
+/// Keeps the app going for as long as iOS allows after they leave it, about 30 seconds.
+@MainActor
+private final class ExtraTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(onRunningOut: @escaping @MainActor () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask(withName: "Save items") { [weak self] in
+            MainActor.assumeIsolated {
+                onRunningOut()
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

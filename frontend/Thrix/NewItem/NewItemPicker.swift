@@ -12,7 +12,7 @@ struct NewItemPicker: View {
     @State private var isDiscarding = false
 
     init(
-        saveItems: @escaping ([Item]) async throws -> Void,
+        saveItems: @escaping SaveBatch,
         onClose: @escaping () -> Void, onSaved: @escaping () -> Void
     ) {
         self.onClose = onClose
@@ -182,5 +182,5 @@ struct NewItemPicker: View {
 }
 
 #if DEBUG
-#Preview { NewItemPicker(saveItems: { _ in }, onClose: {}, onSaved: {}) }
+#Preview { NewItemPicker(saveItems: { _, _, _ in }, onClose: {}, onSaved: {}) }
 #endif

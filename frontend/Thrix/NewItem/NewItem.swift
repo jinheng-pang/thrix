@@ -96,6 +96,17 @@ final class NewItem: Identifiable {
             notes: notes, loggedAt: date)
     }
 
+    /// The item as it's saved to AWS, once all its photos are ready.
+    func toSave() -> BatchToSave.Item? {
+        guard let main = mainPhoto.loaded else { return nil }
+        return BatchToSave.Item(
+            id: id, mainPhoto: BatchToSave.Photo(id: mainPhoto.id, file: main.original),
+            extraPhotos: extraPhotos.compactMap { photo in
+                photo.loaded.map { BatchToSave.Photo(id: photo.id, file: $0.original) }
+            },
+            notes: notes)
+    }
+
     /// Shows how many characters the notes have, near the limit.
     var notesCount: String? {
         guard notes.count > Self.notesLimit - 100 else { return nil }

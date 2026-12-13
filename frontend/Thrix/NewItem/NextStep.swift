@@ -1,15 +1,21 @@
+import Foundation
+
 /// What the button at the bottom of the upload page does.
 enum NextStep: Equatable {
-    case saving
+    case saving(photosDone: Int, of: Int)
     case fix(photoCount: Int)
     case checkAgain(ServerProblem)
     case checking
-    case saveAgain(ServerProblem)
+    case saveAgain(SaveFailure)
     case save(itemCount: Int)
+
+    var isSaving: Bool {
+        if case .saving = self { true } else { false }
+    }
 
     var label: String {
         switch self {
-        case .saving: "Saving"
+        case .saving(let done, let total): "Saving… \(done) of \(total) photos"
         case .fix(1): "Fix 1 photo"
         case .fix(let count): "Fix \(count) photos"
         case .checkAgain, .saveAgain: "Try again"
@@ -25,7 +31,23 @@ enum NextStep: Equatable {
         case .checkAgain(.offline), .saveAgain(.offline): "You're offline. Connect and try again."
         case .checkAgain(.down): "Couldn't check your photos."
         case .saveAgain(.down): "Couldn't save your items."
+        case .saveAgain(.dailyCap(let cap)): "You can log \(cap) items a day. Try again tomorrow."
         case .saving, .fix, .checking, .save: nil
+        }
+    }
+}
+
+/// Why a batch wasn't saved.
+enum SaveFailure: Equatable {
+    case offline, down
+    /// It would have gone over the most items an account can log in a day.
+    case dailyCap(Int)
+
+    init(_ error: Error) {
+        switch error {
+        case SaveProblem.dailyCap(let cap): self = .dailyCap(cap)
+        case is URLError: self = .offline
+        default: self = .down
         }
     }
 }

@@ -231,7 +231,7 @@ private struct LoadingError: Error {}
 
 private extension ItemCollection {
     static func preview(fetchItems: @escaping () async throws -> [Item]) -> ItemCollection {
-        ItemCollection(fetchItems: fetchItems, saveItems: { _ in })
+        ItemCollection(fetchItems: fetchItems, saveItems: { _, _, _ in })
     }
 }
 
