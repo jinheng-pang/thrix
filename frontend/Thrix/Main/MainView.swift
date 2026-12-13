@@ -34,9 +34,7 @@ struct MainView: View {
                 TabBar(selection: tab, onSelect: select) { isLogging = true }
             }
             .toolbar(.hidden)
-            .navigationDestination(for: Item.self) { _ in
-                ComingSoonPage(title: "Item")
-            }
+            .navigationDestination(for: Item.self) { ItemPage(item: $0) }
         }
         .fullScreenCover(isPresented: $isLogging) {
             NewItemPicker(

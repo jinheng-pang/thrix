@@ -7,12 +7,22 @@ enum SampleItems {
     static let all: [Item] = (0..<64).map { index in
         // Every other day or so, going back a few months.
         let daysAgo = Double(index) * 1.7
+        // The first has every extra photo it can, and some have none.
+        let extras = index == 0 ? 5 : index % 3
         return Item(
             id: UUID(),
             mainPhoto: photos[(index * 5 + index / 7) % photos.count],
+            extraPhotos: (0..<extras).map { photos[(index + ($0 + 1) * 7) % photos.count] },
+            notes: notes[index % notes.count],
             loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
             isPrettifying: index < 2)
     }
+
+    private static let notes = [
+        "Flea market, Sunday stall by the gate.\nSmall hole on the left cuff.",
+        "Salvation Army on 5th · $18 · size M",
+        "",
+    ]
 
     private static let photos: [UIImage] = {
         let garments = ["tshirt.fill", "jacket.fill", "coat.fill", "shoe.2.fill", "hat.cap.fill", "handbag.fill"]
