@@ -182,5 +182,5 @@ struct NewItemPicker: View {
 }
 
 #if DEBUG
-#Preview { NewItemPicker(saveItems: { _, _, _ in }, onClose: {}, onSaved: {}) }
+#Preview { NewItemPicker(saveItems: { _, _ in }, onClose: {}, onSaved: {}) }
 #endif

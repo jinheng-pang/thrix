@@ -173,10 +173,9 @@ final class Batch {
         let toSave = BatchToSave(id: id, items: items.compactMap { $0.toSave() })
         saving = (0, allPhotos.count)
         removed = nil
-        let now = Date.now
         do {
             // Stays locked after this, as the page is about to close.
-            try await saveItems(toSave, items.compactMap { $0.finished(loggedAt: now) }) { done, total in
+            try await saveItems(toSave) { done, total in
                 saving = (done, total)
             }
             return true

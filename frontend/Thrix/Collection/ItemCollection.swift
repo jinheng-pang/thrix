@@ -4,14 +4,26 @@ import UIKit
 /// One garment that someone has logged.
 struct Item: Identifiable, Hashable {
     let id: UUID
-    let mainPhoto: UIImage
-    var extraPhotos: [UIImage] = []
+    let batch: UUID
+    let mainPhoto: UUID
     var notes = ""
+    /// When its batch was first saved.
     let loggedAt: Date
+    /// Where it was in its batch, from 0.
+    var position = 0
     var isPrettifying = false
 }
 
-/// All the items in one account, newest first.
+extension Item {
+    init(_ saved: SavedItem) {
+        self.init(
+            id: saved.id, batch: saved.batch, mainPhoto: saved.mainPhoto, notes: saved.notes,
+            loggedAt: saved.loggedAt, position: saved.position)
+    }
+}
+
+/// All the items in one account, newest first. The phone keeps a copy, so it shows straight
+/// away and can be browsed offline.
 @MainActor @Observable
 final class ItemCollection {
     enum State: Equatable {
@@ -22,60 +34,111 @@ final class ItemCollection {
 
     private(set) var state = State.loading
 
-    private let fetchItems: () async throws -> [Item]
+    /// What's shown, as AWS and the phone keep it. Nil until there's something to show.
+    @ObservationIgnored private var saved: [SavedItem]?
+
+    private let copy: PhoneCopy
+    private let fetchItems: @MainActor () async throws -> [SavedItem]
     private let saveItems: SaveBatch
 
     init(
-        fetchItems: @escaping () async throws -> [Item],
+        copy: PhoneCopy,
+        fetchItems: @escaping @MainActor () async throws -> [SavedItem],
         saveItems: @escaping SaveBatch
     ) {
+        self.copy = copy
         self.fetchItems = fetchItems
         self.saveItems = saveItems
     }
 
-    /// Gets the items. If that fails, any we already have stay on screen.
+    /// Shows the phone's copy, then quietly checks AWS for changes. Only says it couldn't
+    /// load if there's nothing to show.
     func load() async {
-        if state == .failed { state = .loading }
+        if saved == nil, let kept = copy.items() {
+            show(kept)
+        } else if state == .failed {
+            state = .loading
+        }
         do {
             let items = try await fetchItems()
-            state = .loaded(items.sorted { $0.loggedAt > $1.loggedAt })
+            copy.keep(items)
+            show(items)
         } catch {
             // Leaving the screen cancels loading. That isn't a problem to report.
-            if state == .loading, !Task.isCancelled { state = .failed }
+            if saved == nil, !Task.isCancelled { state = .failed }
         }
     }
 
     /// Saves a batch and puts its items first. If that fails, none are saved.
-    func save(
-        _ batch: BatchToSave, _ items: [Item], progress: (_ done: Int, _ total: Int) -> Void
-    ) async throws {
-        try await saveItems(batch, items, progress)
-        if case .loaded(let older) = state {
-            state = .loaded(items + older)
-        } else {
+    func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws {
+        try await saveItems(batch, progress)
+        let now = Date.now
+        let new = batch.items.enumerated().map { position, item in
+            SavedItem(
+                id: item.id, batch: batch.id, loggedAt: now, position: position,
+                mainPhoto: item.mainPhoto.id, smallPhoto: nil,
+                extraPhotos: item.extraPhotos.map(\.id), notes: item.notes)
+        }
+        await keepSmallPhotos(of: batch)
+
+        guard let older = saved else {
+            // What's on AWS comes with them.
+            show(new)
             await load()
+            return
+        }
+        let ids = Set(new.map(\.id))
+        let all = new + older.filter { !ids.contains($0.id) }
+        copy.keep(all)
+        show(all)
+    }
+
+    /// A main photo's small copy, or nil while it isn't on the phone.
+    func photo(of item: Item) async -> UIImage? {
+        await copy.photo(item.mainPhoto)
+    }
+
+    private func show(_ items: [SavedItem]) {
+        saved = items
+        let newestFirst = items.sorted {
+            ($0.loggedAt, $1.position) > ($1.loggedAt, $0.position)
+        }
+        state = .loaded(newestFirst.map(Item.init))
+    }
+
+    /// So the new items can be seen offline without downloading what was just sent.
+    private func keepSmallPhotos(of batch: BatchToSave) async {
+        for item in batch.items {
+            let file = item.mainPhoto.file
+            let small = await Task.detached(priority: .utility) {
+                try? autoreleasepool { try PhotoCopy.small.jpeg(of: file) }
+            }.value
+            if let small { copy.keepPhoto(small, of: item.mainPhoto.id) }
         }
     }
 
-    /// Items saved on AWS. Until the collection is fetched from there too, it shows only
-    /// what's been saved since the app opened, and in development, made-up samples.
+    /// The collection on AWS, kept on the phone.
     static func live(session: Session) -> ItemCollection {
         let storage = ItemStorage.live(session: session)
         #if DEBUG
-        let store = StandInItems(storage: storage)
-        return ItemCollection(fetchItems: store.fetch, saveItems: store.save)
-        #else
-        return ItemCollection(fetchItems: { [] }) { batch, _, progress in
-            try await storage.save(batch, progress: progress)
+        let save: SaveBatch = { batch, progress in
+            if StandIns.shared.save == .real {
+                try await storage.save(batch, progress: progress)
+            } else {
+                try await StandIns.shared.pretendToSave(batch, progress: progress)
+            }
         }
+        #else
+        let save: SaveBatch = { try await storage.save($0, progress: $1) }
         #endif
+        return ItemCollection(copy: .live, fetchItems: storage.items, saveItems: save)
     }
 }
 
-/// Saves a batch, shown in the collection as `items`, telling `progress` how many of its
-/// photos are in. Throws if nothing was saved.
+/// Saves a batch, telling `progress` how many of its photos are in. Throws if nothing
+/// was saved.
 typealias SaveBatch = @MainActor (
-    _ batch: BatchToSave, _ items: [Item], _ progress: (_ done: Int, _ total: Int) -> Void
+    _ batch: BatchToSave, _ progress: (_ done: Int, _ total: Int) -> Void
 ) async throws -> Void
 
 /// Something the app can't do yet.

@@ -11,7 +11,7 @@ struct BatchTests {
 
     init() {
         batch = Batch(
-            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _, _ in })
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _ in })
     }
 
     @Test func photosStayInTheOrderTheyWerePicked() {
@@ -166,7 +166,7 @@ struct BatchPhotoFileTests {
 
     init() {
         batch = Batch(
-            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _, _ in })
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _ in })
         batch.picks = [.jacket]
     }
 
@@ -217,7 +217,7 @@ struct BatchPhotoFileTests {
     @Test func originalsAreDeletedWithTheBatch() async throws {
         let library = FakeLibrary()
         var batch: Batch? = Batch(
-            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _, _ in })
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _ in })
         batch?.picks = [.jacket]
         await library.finishLoading(.jacket, file: try photoFile(turned: .up))
         let original = try #require(batch?.photos[0].loaded?.original.url)

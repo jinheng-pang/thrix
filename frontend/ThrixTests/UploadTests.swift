@@ -11,7 +11,7 @@ struct NewItemTests {
 
     init() {
         batch = Batch(
-            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _, _ in })
+            loadPick: library.load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _ in })
         batch.picks = [.jacket, .shoes]
     }
 
@@ -126,7 +126,7 @@ struct PhotoCheckTests {
 
     /// Two items, on the upload page.
     init() async {
-        batch = Batch(loadPick: library.load, checkPhoto: check.check, saveItems: { _, _, _ in })
+        batch = Batch(loadPick: library.load, checkPhoto: check.check, saveItems: { _, _ in })
         batch.picks = [.jacket, .shoes]
         await library.finishLoading(.jacket)
         await library.finishLoading(.shoes)
@@ -138,7 +138,7 @@ struct PhotoCheckTests {
 
     @Test func photosArentCheckedInThePicker() async {
         let other = FakePhotoCheck()
-        let picker = Batch(loadPick: library.load, checkPhoto: other.check, saveItems: { _, _, _ in })
+        let picker = Batch(loadPick: library.load, checkPhoto: other.check, saveItems: { _, _ in })
         picker.picks = [.jacket]
         await library.finishLoading(.jacket)
         picker.addShot(.sample)
@@ -389,7 +389,7 @@ struct RemovingItemsTests {
 
     init() {
         batch = Batch(
-            loadPick: FakeLibrary().load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _, _ in })
+            loadPick: FakeLibrary().load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _ in })
         batch.picks = [.jacket, .shoes, .hat]
         for (item, notes) in zip(batch.items, ["Jacket", "Shoes", "Hat"]) { item.notes = notes }
     }
@@ -442,7 +442,7 @@ struct SelectingItemsTests {
 
     init() {
         batch = Batch(
-            loadPick: FakeLibrary().load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _, _ in })
+            loadPick: FakeLibrary().load, checkPhoto: FakePhotoCheck().check, saveItems: { _, _ in })
         batch.picks = [.jacket, .shoes, .hat]
         for (item, notes) in zip(batch.items, ["Jacket", "Shoes", "Hat"]) { item.notes = notes }
     }
@@ -550,7 +550,7 @@ struct NextStepTests {
         #expect(batch.nextStep.problem == "You're offline. Connect and try again.")
     }
 
-    @Test func savesEveryItemInOrder() async throws {
+    @Test func savesEveryItemInOrder() async {
         await passAll()
         batch.items[0].notes = "First"
         batch.items[0].addExtraShot(.sample)
@@ -559,12 +559,9 @@ struct NextStepTests {
 
         #expect(await batch.save())
 
+        #expect(saving.saved.map(\.id) == batch.items.map(\.id))
         #expect(saving.saved.map(\.notes) == ["First", "", "Last"])
         #expect(saving.saved.map(\.extraPhotos.count) == [1, 0, 0])
-        let sent = try #require(saving.tries.last)
-        #expect(sent.items.map(\.id) == batch.items.map(\.id))
-        #expect(sent.items.map(\.notes) == ["First", "", "Last"])
-        #expect(sent.items.map(\.extraPhotos.count) == [1, 0, 0])
     }
 
     @Test func cantSaveUntilEveryPhotoPasses() async {
@@ -694,11 +691,12 @@ final class FakeSaving {
     /// Photo counts to report while saving, each followed by `onProgress`.
     var reports: [(done: Int, total: Int)] = []
     var onProgress: () -> Void = {}
-    private(set) var saved: [Item] = []
+    /// The items of every batch that was saved.
+    private(set) var saved: [BatchToSave.Item] = []
     /// Each batch it was asked to save, in order.
     private(set) var tries: [BatchToSave] = []
 
-    func save(_ batch: BatchToSave, _ items: [Item], progress: (Int, Int) -> Void) async throws {
+    func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
         tries.append(batch)
         onSave()
         for (done, total) in reports {
@@ -706,6 +704,6 @@ final class FakeSaving {
             onProgress()
         }
         if let error { throw error }
-        saved += items
+        saved += batch.items
     }
 }

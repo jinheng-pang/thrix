@@ -128,7 +128,7 @@ struct ItemStorage {
 // MARK: What's sent and received
 
 /// An item as it's kept on AWS.
-struct SavedItem: Equatable, Sendable {
+struct SavedItem: Codable, Equatable, Sendable {
     let id: UUID
     let batch: UUID
     /// When its batch was first saved, the same for every item in it.
@@ -136,8 +136,9 @@ struct SavedItem: Equatable, Sendable {
     /// Where it was in its batch, from 0.
     let position: Int
     let mainPhoto: UUID
-    /// Where to download the main photo's small copy, for the next hour.
-    let smallPhoto: URL
+    /// Where to download the main photo's small copy, for an hour after it's fetched.
+    /// Nothing for an item that was just saved from this phone.
+    let smallPhoto: URL?
     let extraPhotos: [UUID]
     let notes: String
 

@@ -5,121 +5,224 @@ import UIKit
 
 @MainActor
 struct CollectionTests {
-    private struct Offline: Error {}
+    /// Where the phone keeps its copy of the collection.
+    private let folder: URL
+    private let store = FakeItemStore()
 
-    private func item(daysAgo: Double) -> Item {
-        Item(id: UUID(), mainPhoto: UIImage(), loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86400))
+    init() throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     }
 
-    @Test func showsNewestFirst() async {
-        let old = item(daysAgo: 9), new = item(daysAgo: 1)
-        let collection = ItemCollection(fetchItems: { [old, new] }, saveItems: { _, _, _ in })
+    /// Opening the collection, as when the app opens.
+    private func open() -> ItemCollection {
+        ItemCollection(copy: PhoneCopy(folder: folder), fetchItems: store.fetch, saveItems: store.save)
+    }
+
+    private func saved(daysAgo: Double, batch: UUID = UUID(), position: Int = 0) -> SavedItem {
+        SavedItem(
+            id: UUID(), batch: batch, loggedAt: Date(timeIntervalSince1970: 1_797_000_000 - daysAgo * 86400),
+            position: position, mainPhoto: UUID(), smallPhoto: nil, extraPhotos: [], notes: "")
+    }
+
+    private func ids(_ collection: ItemCollection) -> [UUID]? {
+        if case .loaded(let items) = collection.state { items.map(\.id) } else { nil }
+    }
+
+    @Test func showsNewestFirstInTheOrderTheyWerePicked() async {
+        let batch = UUID()
+        let old = saved(daysAgo: 9)
+        let second = saved(daysAgo: 1, batch: batch, position: 1)
+        let first = saved(daysAgo: 1, batch: batch, position: 0)
+        store.items = [old, second, first]
+        let collection = open()
         #expect(collection.state == .loading)
 
         await collection.load()
 
-        #expect(collection.state == .loaded([new, old]))
+        #expect(ids(collection) == [first.id, second.id, old.id])
     }
 
-    @Test func canTryAgainAfterFailing() async {
-        var offline = true
-        let collection = ItemCollection {
-            if offline { throw Offline() }
-            return []
-        } saveItems: { _, _, _ in }
-        await collection.load()
-        #expect(collection.state == .failed)
+    @Test func showsThePhonesCopyStraightAway() async throws {
+        let kept = saved(daysAgo: 1)
+        store.items = [kept]
+        await open().load()
+        store.isSlow = true
+        let collection = open()
 
-        offline = false
-        await collection.load()
-        #expect(collection.state == .loaded([]))
+        let loading = Task { await collection.load() }
+        for _ in 0..<10 { await Task.yield() }
+
+        #expect(ids(collection) == [kept.id])
+        loading.cancel()
     }
 
-    @Test func keepsItemsWhenRefreshingFails() async {
-        let only = item(daysAgo: 1)
-        var offline = false
-        let collection = ItemCollection {
-            if offline { throw Offline() }
-            return [only]
-        } saveItems: { _, _, _ in }
+    @Test func thenShowsWhatChangedOnAWS() async {
+        let old = saved(daysAgo: 9), new = saved(daysAgo: 1)
+        store.items = [old]
+        await open().load()
+        store.items = [old, new]
+
+        let collection = open()
         await collection.load()
 
-        offline = true
-        await collection.load()
-
-        #expect(collection.state == .loaded([only]))
-    }
-
-    @Test func savedItemsComeFirstInTheOrderTheyWerePicked() async throws {
-        let old = item(daysAgo: 1)
-        let store = FakeItemStore(items: [old])
-        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
-        await collection.load()
-        let first = item(daysAgo: 0), second = Item(
-            id: UUID(), mainPhoto: UIImage(), loggedAt: first.loggedAt)
-
-        try await collection.save([first, second])
-        #expect(collection.state == .loaded([first, second, old]))
-
-        // They're still there the next time it loads.
-        await collection.load()
-        #expect(collection.state == .loaded([first, second, old]))
-    }
-
-    @Test func savingIntoAnEmptyCollection() async throws {
-        let store = FakeItemStore(items: [])
-        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
-        await collection.load()
-        let new = item(daysAgo: 0)
-
-        try await collection.save([new])
-
-        #expect(collection.state == .loaded([new]))
-    }
-
-    @Test func savedItemsShowEvenIfTheCollectionHadntLoaded() async throws {
-        let old = item(daysAgo: 1), new = item(daysAgo: 0)
-        let store = FakeItemStore(items: [old])
+        #expect(ids(collection) == [new.id, old.id])
+        // And it's kept for next time.
         store.isOffline = true
-        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+        let nextTime = open()
+        await nextTime.load()
+        #expect(ids(nextTime) == [new.id, old.id])
+    }
+
+    @Test func keepsTheCopyQuietlyWhenAWSCantBeReached() async {
+        let kept = saved(daysAgo: 1)
+        store.items = [kept]
+        await open().load()
+        store.isOffline = true
+
+        let collection = open()
+        await collection.load()
+
+        #expect(ids(collection) == [kept.id])
+    }
+
+    @Test func onlyFailsWhenThePhoneHasNoCopy() async {
+        store.isOffline = true
+        let collection = open()
         await collection.load()
         #expect(collection.state == .failed)
 
         store.isOffline = false
-        try await collection.save([new])
-
-        #expect(collection.state == .loaded([new, old]))
+        await collection.load()
+        #expect(collection.state == .loaded([]))
     }
 
-    @Test func nothingIsAddedWhenSavingFails() async {
-        let old = item(daysAgo: 1), new = item(daysAgo: 0)
-        let store = FakeItemStore(items: [old])
-        let collection = ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+    @Test func anEmptyCollectionIsACopyToo() async {
+        await open().load()
+        store.isOffline = true
+
+        let collection = open()
         await collection.load()
 
-        store.isOffline = true
-        await #expect(throws: URLError.self) { try await collection.save([new]) }
+        #expect(collection.state == .loaded([]))
+    }
 
-        #expect(collection.state == .loaded([old]))
+    // MARK: Saving
+
+    private func batch(_ count: Int) throws -> BatchToSave {
+        BatchToSave(id: UUID(), items: try (0..<count).map { index in
+            .init(
+                id: UUID(),
+                mainPhoto: .init(id: UUID(), file: try TestPhotos.file(width: 300, height: 400)),
+                extraPhotos: [], notes: "Item \(index)")
+        })
+    }
+
+    @Test func savedItemsComeFirstInTheOrderTheyWerePicked() async throws {
+        let old = saved(daysAgo: 1)
+        store.items = [old]
+        let collection = open()
+        await collection.load()
+        let new = try batch(2)
+
+        try await collection.save(new) { _, _ in }
+
+        #expect(ids(collection) == new.items.map(\.id) + [old.id])
+        guard case .loaded(let items) = collection.state else { return }
+        #expect(items.prefix(2).map(\.notes) == ["Item 0", "Item 1"])
+    }
+
+    @Test func savedItemsAreThereOfflineNextTime() async throws {
+        let collection = open()
+        await collection.load()
+        let new = try batch(1)
+        try await collection.save(new) { _, _ in }
+        store.isOffline = true
+
+        let nextTime = open()
+        await nextTime.load()
+
+        #expect(ids(nextTime) == new.items.map(\.id))
+        guard case .loaded(let items) = nextTime.state else { return }
+        #expect(await nextTime.photo(of: items[0]) != nil)
+    }
+
+    @Test func savedItemsShowEvenIfTheCollectionHadntLoaded() async throws {
+        let old = saved(daysAgo: 1)
+        store.items = [old]
+        store.isOffline = true
+        let collection = open()
+        await collection.load()
+        #expect(collection.state == .failed)
+        store.isOffline = false
+        let new = try batch(1)
+
+        try await collection.save(new) { _, _ in }
+
+        #expect(ids(collection) == new.items.map(\.id) + [old.id])
+    }
+
+    @Test func nothingIsAddedWhenSavingFails() async throws {
+        let old = saved(daysAgo: 1)
+        store.items = [old]
+        let collection = open()
+        await collection.load()
+        store.isOffline = true
+
+        await #expect(throws: URLError.self) { try await collection.save(try batch(1)) { _, _ in } }
+
+        #expect(ids(collection) == [old.id])
+    }
+
+    // MARK: Photos and wiping
+
+    @Test func aPhotoThatIsntOnThePhoneIsBlank() async {
+        store.items = [saved(daysAgo: 1)]
+        let collection = open()
+        await collection.load()
+        guard case .loaded(let items) = collection.state else { return }
+
+        #expect(await collection.photo(of: items[0]) == nil)
+    }
+
+    @Test func keepsWorkingAfterTheCopyIsWiped() async throws {
+        let collection = open()
+        store.items = [saved(daysAgo: 1)]
+        await collection.load()
+
+        // As signing out does, while the collection is still open.
+        try FileManager.default.removeItem(at: folder)
+        try await collection.save(try batch(1)) { _, _ in }
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+
+        #expect(ids(nextTime)?.count == 2)
     }
 }
 
-/// Where items are kept.
+/// Where items are kept on AWS.
 @MainActor
 private final class FakeItemStore {
     var isOffline = false
-    private var items: [Item]
+    /// Takes as long as it can to answer.
+    var isSlow = false
+    var items: [SavedItem] = []
 
-    init(items: [Item]) { self.items = items }
-
-    func fetch() async throws -> [Item] {
+    func fetch() async throws -> [SavedItem] {
+        if isSlow { try await Task.sleep(for: .seconds(999)) }
         if isOffline { throw URLError(.notConnectedToInternet) }
         return items
     }
 
-    func save(_ batch: BatchToSave, _ new: [Item], progress: (Int, Int) -> Void) async throws {
+    /// Keeps the batch, as AWS would, logged an hour after the newest item.
+    func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
         if isOffline { throw URLError(.notConnectedToInternet) }
-        items = new + items
+        let loggedAt = (items.map(\.loggedAt).max() ?? .now).addingTimeInterval(3600)
+        items += batch.items.enumerated().map { position, item in
+            SavedItem(
+                id: item.id, batch: batch.id, loggedAt: loggedAt, position: position,
+                mainPhoto: item.mainPhoto.id, smallPhoto: nil, extraPhotos: [], notes: item.notes)
+        }
     }
 }
 
@@ -184,12 +287,5 @@ struct ZoomTests {
         let zoom = Zoom(from: .three, to: .five, progress: 0.5)
         #expect(zoom.settled(velocity: 3) == .three)
         #expect(zoom.settled(velocity: -3) == .five)
-    }
-}
-
-extension ItemCollection {
-    /// Saves items that have no photos to send.
-    fileprivate func save(_ items: [Item]) async throws {
-        try await save(BatchToSave(id: UUID(), items: []), items) { _, _ in }
     }
 }

@@ -135,7 +135,7 @@ struct ItemStorageTests {
         #expect(coat.notes == "Wool, $12")
         #expect(coat.mainPhoto == batch.items[0].mainPhoto.id)
         #expect(coat.extraPhotos == [batch.items[0].extraPhotos[0].id])
-        #expect(coat.smallPhoto.path().hasSuffix(FakeBackend.key(coat.mainPhoto, "small")))
+        #expect(coat.smallPhoto?.path().hasSuffix(FakeBackend.key(coat.mainPhoto, "small")) == true)
     }
 
     @Test func fetchesEveryPage() async throws {

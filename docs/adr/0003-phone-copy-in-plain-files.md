@@ -1,0 +1,7 @@
+# The phone's copy of the collection is plain files, not SwiftData
+
+The plan was SwiftData for the copy of the collection the phone keeps for offline browsing. But signing out, or a session running out, has to wipe that copy even while it's on screen, and deleting a SwiftData store's files while its container is open risks crashes and a broken store. So the copy is one JSON file of item details plus a JPEG per small main photo, in one folder that the existing wipe already empties. A read after a wipe just finds nothing.
+
+## Consequences
+
+The whole list is read and written at once, which is fine for thousands of items but would need rethinking for far more, or for searching on the phone.

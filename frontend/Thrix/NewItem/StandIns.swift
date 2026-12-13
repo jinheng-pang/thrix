@@ -33,7 +33,7 @@ final class StandIns {
     }
 
     /// Counts the photos up slowly, as if they were being sent.
-    fileprivate func pretendToSave(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
+    func pretendToSave(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
         if save == .overDailyCap { throw ItemStorage.Refusal.dailyCap(100) }
         let total = batch.photos.count
         for done in 0...total {
@@ -75,26 +75,4 @@ struct StandInsMenu: View {
     }
 }
 
-/// Items saved since the app opened, on top of the samples. Saves to AWS unless the
-/// test settings say to pretend.
-@MainActor
-final class StandInItems {
-    private var saved: [Item] = []
-    private let storage: ItemStorage
-
-    init(storage: ItemStorage) {
-        self.storage = storage
-    }
-
-    func fetch() async throws -> [Item] { saved + SampleItems.all }
-
-    func save(_ batch: BatchToSave, _ items: [Item], progress: (Int, Int) -> Void) async throws {
-        if StandIns.shared.save == .real {
-            try await storage.save(batch, progress: progress)
-        } else {
-            try await StandIns.shared.pretendToSave(batch, progress: progress)
-        }
-        saved = items + saved
-    }
-}
 #endif

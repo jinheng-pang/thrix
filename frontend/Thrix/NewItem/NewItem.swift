@@ -88,14 +88,6 @@ final class NewItem: Identifiable {
         extraPhotos.removeAll { $0.id == id }
     }
 
-    /// The item to save, once all its photos are ready.
-    func finished(loggedAt date: Date) -> Item? {
-        guard let main = mainPhoto.loaded else { return nil }
-        return Item(
-            id: id, mainPhoto: main.preview, extraPhotos: extraPhotos.compactMap(\.loaded?.preview),
-            notes: notes, loggedAt: date)
-    }
-
     /// The item as it's saved to AWS, once all its photos are ready.
     func toSave() -> BatchToSave.Item? {
         guard let main = mainPhoto.loaded else { return nil }
