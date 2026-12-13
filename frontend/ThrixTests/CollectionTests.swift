@@ -14,8 +14,11 @@ struct CollectionTests {
     private let clock = Clock()
 
     init() throws {
-        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        cache = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        // Named like the phone's "Application Support", as a space in the path once hid
+        // every photo.
+        folder = FileManager.default.temporaryDirectory
+            .appending(path: "Application Support \(UUID().uuidString)")
+        cache = FileManager.default.temporaryDirectory.appending(path: "Full Photos \(UUID().uuidString)")
     }
 
     /// Opening the collection, as when the app opens.

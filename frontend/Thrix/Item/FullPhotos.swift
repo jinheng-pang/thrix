@@ -25,7 +25,7 @@ final class FullPhotos {
         let file = file(photo)
         // Reading and decoding a full-size photo is too slow to do while swiping.
         return await Task.detached(priority: .userInitiated) {
-            await UIImage(contentsOfFile: file.path())?.byPreparingForDisplay()
+            await UIImage(contentsOfFile: file.path(percentEncoded: false))?.byPreparingForDisplay()
         }.value
     }
 
