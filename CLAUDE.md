@@ -2,7 +2,7 @@
 
 A free iOS app for logging thrift finds. You photograph a garment, and the app can "Prettify" the photo: AI cleans up the background and light while keeping the garment itself unchanged.
 
-The MVP is logging only; a thrift map comes later. Scope and all 8 screens are decided. Development has started: the app and backend foundations are in place, with no features yet.
+The MVP is logging only; a thrift map comes later. Scope and all 8 screens are decided. In development: sign-in, the new item picker, the upload page, Prettify and item storage are built.
 
 "Thrift" in older docs and on the design canvas is this project's former name.
 
@@ -68,7 +68,7 @@ For anything DevOps or AWS:
 
 ## Planned stack
 
-- **App:** SwiftUI + SwiftData, iOS 17+, no third-party packages. Sign-in uses Apple's `ASWebAuthenticationSession` with Cognito, not Amplify (it pulls in 30 packages and 3 GB).
+- **App:** SwiftUI, iOS 17+, no third-party packages. The phone's offline copy of the collection is plain files, not SwiftData (`docs/adr/0003`). Sign-in uses Apple's `ASWebAuthenticationSession` with Cognito, not Amplify (it pulls in 30 packages and 3 GB).
 - **Backend (AWS):** TypeScript Lambda functions with no web framework (API Gateway does the routing), deployed with CDK. Cognito, S3 (direct upload by presigned URL), SQS, DynamoDB (items and Prettify jobs)
 - **AI:** a cheap vision model on Bedrock for the photo check; Gemini Nano Banana 3 for Prettify
 
