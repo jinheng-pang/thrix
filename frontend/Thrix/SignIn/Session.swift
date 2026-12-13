@@ -8,6 +8,9 @@ final class Session {
     /// The signed-in account, or nil when signed out.
     var account: Account? { saved?.account }
 
+    /// What proves to our backend who's signed in, for about an hour.
+    var accessToken: String? { saved?.tokens.access }
+
     /// The last sign-in method used on this phone, even after signing out.
     private(set) var lastUsed: SignInMethod?
 
@@ -31,7 +34,8 @@ final class Session {
         let session: String?
     }
 
-    /// `folders` are where the app saves things, all wiped on sign out.
+    /// `folders` are where the app saves things, all wiped on sign out or when the
+    /// session runs out.
     init(
         cognito: Cognito, keychain: any SessionKeychain, settings: UserDefaults, folders: [URL]
     ) {
@@ -51,19 +55,40 @@ final class Session {
 
     /// Checks the session is still good. Offline, they stay signed in.
     func resume() async {
-        guard let current = saved else { return }
+        // Offline, or Cognito is having trouble. Try again next time.
+        _ = try? await refresh()
+    }
+
+    /// A new access token, once our backend has turned down `stale`. Nil once that
+    /// account is signed out, which includes when its session has run out. Throws if
+    /// Cognito can't be reached.
+    func freshAccessToken(for account: Account, replacing stale: String) async throws -> String? {
+        guard let current = saved, current.account == account else { return nil }
+        // Another request may have got one already.
+        if current.tokens.access != stale { return current.tokens.access }
+        return try await refresh()?.access
+    }
+
+    /// Gets new tokens from Cognito, or ends the session if it's over.
+    private func refresh() async throws -> Cognito.Tokens? {
+        guard let current = saved else { return nil }
         do {
             let tokens = try await cognito.refresh(current.tokens)
-            // They may have signed out while we waited.
-            guard saved == current else { return }
+            // They may have signed out, or another refresh got there first, while we waited.
+            guard saved == current else { return tokensNow(for: current.account) }
             save(SavedSession(account: current.account, tokens: tokens))
+            return tokens
         } catch Cognito.Failure.notAuthorized {
-            guard saved == current else { return }
+            guard saved == current else { return tokensNow(for: current.account) }
             forget()
             hasEnded = true
-        } catch {
-            // Offline, or Cognito is having trouble. Try again next time.
+            return nil
         }
+    }
+
+    /// The tokens there are now, if this account is still the one signed in.
+    private func tokensNow(for account: Account) -> Cognito.Tokens? {
+        saved?.account == account ? saved?.tokens : nil
     }
 
     /// Signs out right away, then tells Cognito in the background.
@@ -71,7 +96,6 @@ final class Session {
     func signOut() -> Task<Void, Never>? {
         guard let ending = saved else { return nil }
         forget()
-        for folder in folders { Self.empty(folder) }
         return Task { [cognito] in try? await cognito.revoke(ending.tokens) }
     }
 
@@ -88,10 +112,13 @@ final class Session {
         keychain.save(session)
     }
 
+    /// Signs out on this phone, and wipes everything saved for the account, so the next
+    /// person to sign in can't see it.
     private func forget() {
         saved = nil
         codeSent = nil
         keychain.clear()
+        for folder in folders { Self.empty(folder) }
     }
 
     private static func empty(_ folder: URL) {

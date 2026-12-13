@@ -11,7 +11,7 @@ struct PhotoGridTests {
         grid.frame = window.bounds
         window.addSubview(grid)
         window.isHidden = false
-        grid.items = (0..<64).map { _ in Item(id: UUID(), mainPhoto: UIImage(), loggedAt: .now) }
+        grid.items = (0..<64).map { _ in Item(id: UUID(), batch: UUID(), mainPhoto: UUID(), loggedAt: .now) }
         grid.layoutIfNeeded()
     }
 

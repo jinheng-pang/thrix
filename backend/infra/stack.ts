@@ -57,6 +57,9 @@ export class ThrixStack extends Stack {
       integration: new HttpLambdaIntegration("MeIntegration", this.handler("Me")),
     });
 
+    // The address the app's Backend calls.
+    new CfnOutput(this, "ApiUrl", { value: api.apiEndpoint });
+
     // Prettify's photos and items' photos, under different prefixes.
     const photos = new Bucket(this, "Photos", {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,

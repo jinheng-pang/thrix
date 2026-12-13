@@ -52,6 +52,41 @@ struct StayingSignedInTests {
         #expect(nextTime.hasEnded)
     }
 
+    @Test func wipesEverythingSavedOnThePhoneWhenTheSessionRunsOut() async throws {
+        let session = try await phone.launchAppSignedIn()
+        let photo = phone.folder.appending(path: "photo.jpg")
+        try Data("a photo".utf8).write(to: photo)
+        phone.server.refreshTokenIsValid = false
+
+        await session.resume()
+
+        // Or the next person to sign in could see someone else's items.
+        #expect(!FileManager.default.fileExists(atPath: photo.path))
+    }
+
+    @Test func wipesEverythingWhenTheBackendFindsTheSessionRanOut() async throws {
+        let session = try await phone.launchAppSignedIn()
+        let photo = phone.folder.appending(path: "photo.jpg")
+        try Data("a photo".utf8).write(to: photo)
+        phone.api.acceptedTokens = []
+        phone.server.refreshTokenIsValid = false
+
+        _ = try? await phone.backend(for: session).call("GET", "/me")
+
+        #expect(!FileManager.default.fileExists(atPath: photo.path))
+    }
+
+    @Test func keepsWhatsSavedWhenOffline() async throws {
+        let session = try await phone.launchAppSignedIn()
+        let photo = phone.folder.appending(path: "photo.jpg")
+        try Data("a photo".utf8).write(to: photo)
+        phone.server.offline = true
+
+        await session.resume()
+
+        #expect(FileManager.default.fileExists(atPath: photo.path))
+    }
+
     @Test func signingInAgainClearsTheReminder() async throws {
         let session = try await phone.launchAppSignedIn()
         phone.server.refreshTokenIsValid = false

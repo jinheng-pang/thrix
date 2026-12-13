@@ -10,6 +10,9 @@ final class PhotoTile: UICollectionViewCell {
     }
 
     private let photo = UIImageView()
+    /// The item shown, as a tile is reused for others while scrolling.
+    private var shown: Item.ID?
+    private var loading: Task<Void, Never>?
     private let badge = UIView()
     private let spinner = UIActivityIndicatorView(style: .medium)
 
@@ -19,6 +22,8 @@ final class PhotoTile: UICollectionViewCell {
         contentView.layer.cornerCurve = .continuous
         photo.contentMode = .scaleAspectFill
         photo.clipsToBounds = true
+        // Blank until its photo is ready.
+        photo.backgroundColor = UIColor(Color.blank)
         photo.layer.cornerCurve = .continuous
         badge.backgroundColor = UIColor(Color.ink)
         badge.layer.borderColor = UIColor.white.cgColor
@@ -37,8 +42,19 @@ final class PhotoTile: UICollectionViewCell {
 
     required init?(coder: NSCoder) { fatalError("Not used") }
 
-    func show(_ item: Item) {
-        photo.image = item.mainPhoto
+    func show(_ item: Item, photo load: @escaping (Item) async -> UIImage?) {
+        if shown != item.id {
+            shown = item.id
+            photo.image = nil
+            loading?.cancel()
+            loading = Task { [weak self] in
+                let image = await load(item)
+                guard let self, !Task.isCancelled, shown == item.id else { return }
+                photo.image = image
+                // Tries again the next time it's shown.
+                if image == nil { shown = nil }
+            }
+        }
         badge.isHidden = !item.isPrettifying
         if item.isPrettifying { spinner.startAnimating() } else { spinner.stopAnimating() }
         let date = item.loggedAt.formatted(date: .long, time: .omitted)

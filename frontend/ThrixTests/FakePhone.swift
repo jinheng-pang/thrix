@@ -5,6 +5,8 @@ import Foundation
 @MainActor
 final class FakePhone {
     let server = FakeCognito()
+    let s3 = FakeS3()
+    let api: FakeBackend
     /// A folder where the app keeps things other than the session.
     let folder: URL
 
@@ -12,6 +14,7 @@ final class FakePhone {
     private let settings: UserDefaults
 
     init() throws {
+        api = FakeBackend(s3: s3)
         let id = UUID().uuidString
         settings = UserDefaults(suiteName: id)!
         folder = FileManager.default.temporaryDirectory.appending(path: id)
@@ -28,6 +31,18 @@ final class FakePhone {
         try await session.sendCode(to: "mia@example.com")
         try await session.signIn(code: FakeCognito.rightCode)
         return session
+    }
+
+    /// Where the app keeps items, on the fake backend and S3.
+    func itemStorage(for session: Session) -> ItemStorage {
+        ItemStorage(backend: backend(for: session)) { try await self.s3.answer($0) }
+    }
+
+    /// Thrix's backend, as the app reaches it with this session.
+    func backend(for session: Session) -> Backend {
+        Backend(url: URL(string: "https://api.example.com")!, session: session) {
+            try await self.api.answer($0)
+        }
     }
 }
 

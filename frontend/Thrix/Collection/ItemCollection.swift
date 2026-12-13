@@ -4,14 +4,26 @@ import UIKit
 /// One garment that someone has logged.
 struct Item: Identifiable, Hashable {
     let id: UUID
-    let mainPhoto: UIImage
-    var extraPhotos: [UIImage] = []
+    let batch: UUID
+    let mainPhoto: UUID
     var notes = ""
+    /// When its batch was first saved.
     let loggedAt: Date
+    /// Where it was in its batch, from 0.
+    var position = 0
     var isPrettifying = false
 }
 
-/// All the items in one account, newest first.
+extension Item {
+    init(_ saved: SavedItem) {
+        self.init(
+            id: saved.id, batch: saved.batch, mainPhoto: saved.mainPhoto, notes: saved.notes,
+            loggedAt: saved.loggedAt, position: saved.position)
+    }
+}
+
+/// All the items in one account, newest first. The phone keeps a copy, so it shows straight
+/// away and can be browsed offline.
 @MainActor @Observable
 final class ItemCollection {
     enum State: Equatable {
@@ -22,49 +34,182 @@ final class ItemCollection {
 
     private(set) var state = State.loading
 
-    private let fetchItems: () async throws -> [Item]
-    private let saveItems: ([Item]) async throws -> Void
+    /// What's shown, as AWS and the phone keep it. Nil until there's something to show.
+    @ObservationIgnored private var saved: [SavedItem]?
+    /// When the list last came from AWS. Its photo links last an hour from then.
+    @ObservationIgnored private var fetchedAt: Date?
+    /// Photos being downloaded, so each is only downloaded once at a time.
+    @ObservationIgnored private var downloading: [UUID: Task<UIImage?, Never>] = [:]
+    /// The fetch underway, which anything else that needs one waits for.
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    /// When photos last asked for new links, so offline they don't ask over and over.
+    @ObservationIgnored private var askedForLinks: Date?
+    /// Items saved from this phone that AWS hasn't listed yet, so a fetch that started
+    /// before they were saved doesn't hide them.
+    @ObservationIgnored private var savedHere: [SavedItem] = []
+
+    private let copy: PhoneCopy
+    private let fetchItems: @MainActor () async throws -> [SavedItem]
+    private let saveItems: SendBatch
+    private let downloadPhoto: @MainActor (SavedItem) async throws -> Data
+    /// Whether the account this collection belongs to is still signed in.
+    private let isSignedIn: @MainActor () -> Bool
+    private let now: @MainActor () -> Date
 
     init(
-        fetchItems: @escaping () async throws -> [Item],
-        saveItems: @escaping ([Item]) async throws -> Void
+        copy: PhoneCopy,
+        fetchItems: @escaping @MainActor () async throws -> [SavedItem],
+        saveItems: @escaping SendBatch,
+        downloadPhoto: @escaping @MainActor (SavedItem) async throws -> Data,
+        isSignedIn: @escaping @MainActor () -> Bool,
+        now: @escaping @MainActor () -> Date = { .now }
     ) {
+        self.copy = copy
         self.fetchItems = fetchItems
         self.saveItems = saveItems
+        self.downloadPhoto = downloadPhoto
+        self.isSignedIn = isSignedIn
+        self.now = now
     }
 
-    /// Gets the items. If that fails, any we already have stay on screen.
+    /// Shows the phone's copy, then quietly checks AWS for changes. Only says it couldn't
+    /// load if there's nothing to show. If it's already checking, waits for that.
     func load() async {
-        if state == .failed { state = .loading }
+        if let loading { return await loading.value }
+        let fetching = Task { await fetch() }
+        loading = fetching
+        await fetching.value
+        loading = nil
+    }
+
+    private func fetch() async {
+        if saved == nil, let kept = copy.items() {
+            show(kept)
+        } else if state == .failed {
+            state = .loading
+        }
         do {
-            let items = try await fetchItems()
-            state = .loaded(items.sorted { $0.loggedAt > $1.loggedAt })
+            let asked = now()
+            let fetched = try await fetchItems()
+            // The copy was wiped meanwhile, and must stay that way.
+            guard isSignedIn() else { return }
+            let listed = Set(fetched.map(\.id))
+            savedHere.removeAll { listed.contains($0.id) }
+            let items = savedHere + fetched
+            copy.keep(items)
+            show(items)
+            fetchedAt = asked
         } catch {
-            // Leaving the screen cancels loading. That isn't a problem to report.
-            if state == .loading, !Task.isCancelled { state = .failed }
+            if saved == nil { state = .failed }
         }
     }
 
-    /// Saves new items and puts them first. If that fails, none are saved.
-    func save(_ items: [Item]) async throws {
-        try await saveItems(items)
-        if case .loaded(let older) = state {
-            state = .loaded(items + older)
-        } else {
+    /// Saves a batch and puts its items first. If that fails, none are saved.
+    func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws {
+        let loggedAt = try await saveItems(batch, progress)
+        let new = batch.items.enumerated().map { position, item in
+            SavedItem(
+                id: item.id, batch: batch.id, loggedAt: loggedAt, position: position,
+                mainPhoto: item.mainPhoto.id, smallPhoto: nil,
+                extraPhotos: item.extraPhotos.map(\.id), notes: item.notes)
+        }
+        await keepSmallPhotos(of: batch)
+        guard isSignedIn() else { return }
+
+        let ids = Set(new.map(\.id))
+        savedHere = new + savedHere.filter { !ids.contains($0.id) }
+        let hadLoaded = saved != nil
+        let all = new + (saved ?? []).filter { !ids.contains($0.id) }
+        copy.keep(all)
+        show(all)
+        // What's on AWS comes with them.
+        if !hadLoaded { await load() }
+    }
+
+    /// A main photo's small copy. If it isn't on the phone yet, it's downloaded and kept.
+    /// Nil if that can't be done right now.
+    func photo(of item: Item) async -> UIImage? {
+        if let kept = await copy.photo(item.mainPhoto) { return kept }
+        // Scrolling fast, a tile is gone again before it's worth downloading its photo.
+        try? await Task.sleep(for: .milliseconds(150))
+        if Task.isCancelled { return nil }
+        if let underway = downloading[item.mainPhoto] { return await underway.value }
+        let download = Task { await self.download(item) }
+        downloading[item.mainPhoto] = download
+        defer { downloading[item.mainPhoto] = nil }
+        return await download.value
+    }
+
+    private func download(_ item: Item) async -> UIImage? {
+        // Links last an hour, so an older list is fetched again. A list from the phone's copy
+        // may be days old. Offline, that's tried once a minute at most.
+        let isOld = fetchedAt.map { now().timeIntervalSince($0) > 55 * 60 } ?? true
+        let mayAsk = askedForLinks.map { now().timeIntervalSince($0) > 60 } ?? true
+        if let loading {
+            await loading.value
+        } else if isOld, mayAsk {
+            askedForLinks = now()
             await load()
         }
+        guard let listed = saved?.first(where: { $0.id == item.id }),
+            let jpeg = try? await downloadPhoto(listed),
+            // Someone else's photo must never be kept for the next person.
+            isSignedIn()
+        else { return nil }
+        copy.keepPhoto(jpeg, of: item.mainPhoto)
+        return await copy.photo(item.mainPhoto)
     }
 
-    /// Stands in until item storage is built (#5). Only development builds can save.
-    static var live: ItemCollection {
+    private func show(_ items: [SavedItem]) {
+        saved = items
+        let newestFirst = items.sorted {
+            ($0.loggedAt, $1.position) > ($1.loggedAt, $0.position)
+        }
+        state = .loaded(newestFirst.map(Item.init))
+    }
+
+    /// So the new items can be seen offline without downloading what was just sent.
+    private func keepSmallPhotos(of batch: BatchToSave) async {
+        for item in batch.items {
+            let file = item.mainPhoto.file
+            let small = await Task.detached(priority: .utility) {
+                try? autoreleasepool { try PhotoCopy.small.jpeg(of: file) }
+            }.value
+            if let small, isSignedIn() { copy.keepPhoto(small, of: item.mainPhoto.id) }
+        }
+    }
+
+    /// The collection on AWS, kept on the phone.
+    static func live(session: Session) -> ItemCollection {
+        let storage = ItemStorage.live(session: session)
         #if DEBUG
-        let store = StandInItems()
-        return ItemCollection(fetchItems: store.fetch, saveItems: store.save)
+        let save: SendBatch = { batch, progress in
+            if StandIns.shared.save == .real {
+                return try await storage.save(batch, progress: progress)
+            }
+            try await StandIns.shared.pretendToSave(batch, progress: progress)
+            return .now
+        }
         #else
-        ItemCollection(fetchItems: { [] }, saveItems: { _ in throw NotBuiltYet() })
+        let save: SendBatch = { try await storage.save($0, progress: $1) }
         #endif
+        let account = session.account
+        return ItemCollection(
+            copy: .live, fetchItems: storage.items, saveItems: save,
+            downloadPhoto: storage.smallPhoto, isSignedIn: { session.account == account })
     }
 }
+
+/// Saves a batch, telling `progress` how many of its photos are in. Throws if nothing
+/// was saved.
+typealias SaveBatch = @MainActor (
+    _ batch: BatchToSave, _ progress: (_ done: Int, _ total: Int) -> Void
+) async throws -> Void
+
+/// Sends a batch to AWS, the same way, and says when it was first saved there.
+typealias SendBatch = @MainActor (
+    _ batch: BatchToSave, _ progress: (_ done: Int, _ total: Int) -> Void
+) async throws -> Date
 
 /// Something the app can't do yet.
 struct NotBuiltYet: Error {}

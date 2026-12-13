@@ -1,21 +1,29 @@
 #if DEBUG
 import UIKit
 
-/// Made-up items to develop with. Left out of the App Store version.
+/// Made-up items for previews and tests. Left out of the App Store version.
 @MainActor
 enum SampleItems {
-    static let all: [Item] = (0..<64).map { index in
+    static let all: [SavedItem] = (0..<64).map { index in
         // Every other day or so, going back a few months.
         let daysAgo = Double(index) * 1.7
         // The first has every extra photo it can, and some have none.
         let extras = index == 0 ? 5 : index % 3
-        return Item(
-            id: UUID(),
-            mainPhoto: photos[(index * 5 + index / 7) % photos.count],
-            extraPhotos: (0..<extras).map { photos[(index + ($0 + 1) * 7) % photos.count] },
-            notes: notes[index % notes.count],
-            loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
-            isPrettifying: index < 2)
+        return SavedItem(
+            id: UUID(), batch: UUID(), loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
+            position: 0, mainPhoto: UUID(), smallPhoto: nil,
+            extraPhotos: (0..<extras).map { _ in UUID() }, notes: notes[index % notes.count])
+    }
+
+    /// A new phone copy that has a photo of each sample item, but no list until it's fetched.
+    static func copy() -> PhoneCopy {
+        let copy = PhoneCopy(folder: .temporaryDirectory.appending(path: "SampleItems-\(UUID())"))
+        for (index, item) in all.enumerated() {
+            if let jpeg = photos[(index * 5 + index / 7) % photos.count].jpegData(compressionQuality: 0.8) {
+                copy.keepPhoto(jpeg, of: item.mainPhoto)
+            }
+        }
+        return copy
     }
 
     private static let notes = [

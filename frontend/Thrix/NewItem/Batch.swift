@@ -7,6 +7,9 @@ import SwiftUI
 final class Batch {
     static let limit = 10
 
+    /// Stays the same each time it's saved, so trying again never makes duplicates.
+    let id = UUID()
+
     /// In the order their photos were chosen.
     private(set) var items: [NewItem] = []
 
@@ -14,16 +17,17 @@ final class Batch {
     private var lastTapped: NewItem.ID?
     private var selectedID: NewItem.ID?
     private var removed: (item: NewItem, index: Int)?
-    private var isSaving = false
-    private var saveProblem: ServerProblem?
+    /// How many of its photos have been saved, out of how many, while it's saving.
+    private var saving: (done: Int, total: Int)?
+    private var saveProblem: SaveFailure?
 
     private let steps: PhotoSteps
-    private let saveItems: ([Item]) async throws -> Void
+    private let saveItems: SaveBatch
 
     init(
         loadPick: @escaping (PhotosPickerItem) async throws -> LoadedPhoto,
         checkPhoto: @escaping (LoadedPhoto, _ problems: [PhotoProblem]) async throws -> PhotoProblem?,
-        saveItems: @escaping ([Item]) async throws -> Void
+        saveItems: @escaping SaveBatch
     ) {
         self.saveItems = saveItems
         steps = PhotoSteps(load: loadPick, check: checkPhoto)
@@ -98,7 +102,7 @@ final class Batch {
     }
 
     var nextStep: NextStep {
-        if isSaving { return .saving }
+        if let saving { return .saving(photosDone: saving.done, of: saving.total) }
 
         let badCount = allPhotos.count(where: \.hasProblem)
         if badCount > 0 { return .fix(photoCount: badCount) }
@@ -166,16 +170,18 @@ final class Batch {
         case .save, .saveAgain: break
         case .saving, .fix, .checkAgain, .checking: return false
         }
-        isSaving = true
+        let toSave = BatchToSave(id: id, items: items.compactMap { $0.toSave() })
+        saving = (0, allPhotos.count)
         removed = nil
-        let now = Date.now
         do {
             // Stays locked after this, as the page is about to close.
-            try await saveItems(items.compactMap { $0.finished(loggedAt: now) })
+            try await saveItems(toSave) { done, total in
+                saving = (done, total)
+            }
             return true
         } catch {
-            saveProblem = ServerProblem(error)
-            isSaving = false
+            saveProblem = SaveFailure(error)
+            saving = nil
             return false
         }
     }

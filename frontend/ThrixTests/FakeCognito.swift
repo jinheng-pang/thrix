@@ -22,6 +22,9 @@ final class FakeCognito {
     /// Runs once, while the app waits for its next answer.
     var beforeAnswering: (() -> Void)?
 
+    /// How long each answer takes to arrive.
+    var answerTime = Duration.zero
+
     /// Emails that have an account, and whether their first code was ever entered.
     var accounts: [String: Bool] = [:]
 
@@ -35,6 +38,7 @@ final class FakeCognito {
     private func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         beforeAnswering?()
         beforeAnswering = nil
+        if answerTime > .zero { try await Task.sleep(for: answerTime) }
         if offline { throw URLError(.notConnectedToInternet) }
 
         if request.url!.path == "/oauth2/token" {

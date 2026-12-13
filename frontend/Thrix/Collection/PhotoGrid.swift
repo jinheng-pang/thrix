@@ -14,6 +14,8 @@ final class PhotoGridPosition {
 /// can't blend between two layouts as the fingers move.
 struct PhotoGrid: UIViewRepresentable {
     let items: [Item]
+    /// An item's photo, or nil while it isn't on the phone.
+    let photo: (Item) async -> UIImage?
     @Binding var level: ZoomLevel
     let position: PhotoGridPosition
     /// Space to keep clear above the first row and below the last.
@@ -31,6 +33,7 @@ struct PhotoGrid: UIViewRepresentable {
 
     func updateUIView(_ grid: PhotoGridUIView, context: Context) {
         grid.onTap = onTap
+        grid.photo = photo
         grid.onZoom = { level = $0 }
         grid.topCover = topCover
         grid.setSpace(top: top, bottom: bottom)
@@ -53,6 +56,7 @@ final class PhotoGridUIView: UICollectionView {
         }
     }
     var onTap: (Item) -> Void = { _ in }
+    var photo: (Item) async -> UIImage? = { _ in nil }
     var onZoom: (ZoomLevel) -> Void = { _ in }
     var topCover: CGFloat = 0
 
@@ -253,7 +257,7 @@ extension PhotoGridUIView: UICollectionViewDataSource, UICollectionViewDelegate 
         let cell = dequeueReusableCell(withReuseIdentifier: PhotoTile.reuseID, for: indexPath)
         guard let tile = cell as? PhotoTile else { return cell }
         tile.zoom = photoLayout.zoom
-        tile.show(items[indexPath.item])
+        tile.show(items[indexPath.item], photo: photo)
         tile.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: "Zoom in") { [weak self, weak tile] _ in
                 guard let self, let tile else { return false }

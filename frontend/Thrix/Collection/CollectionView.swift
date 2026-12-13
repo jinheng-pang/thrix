@@ -13,7 +13,9 @@ struct CollectionView: View {
             case .loading: LoadingCollection()
             case .loaded([]): EmptyCollection(onLogItem: onLogItem)
             case .loaded(let items):
-                FullCollection(items: items, jumpToTopCount: jumpToTopCount, onOpen: onOpen)
+                FullCollection(
+                    items: items, photo: collection.photo, jumpToTopCount: jumpToTopCount,
+                    onOpen: onOpen)
             case .failed: FailedCollection { Task { await collection.load() } }
             }
         }
@@ -40,6 +42,7 @@ private struct CollectionTitle: View {
 
 private struct FullCollection: View {
     let items: [Item]
+    let photo: (Item) async -> UIImage?
     let jumpToTopCount: Int
     let onOpen: (Item) -> Void
 
@@ -53,7 +56,7 @@ private struct FullCollection: View {
             let safe = screen.safeAreaInsets
             ZStack(alignment: .topLeading) {
                 PhotoGrid(
-                    items: items, level: $level, position: position,
+                    items: items, photo: photo, level: $level, position: position,
                     top: safe.top + titleHeight + monthHeight + 28,
                     bottom: safe.bottom + 14,
                     topCover: safe.top + monthHeight + 8,
@@ -220,7 +223,7 @@ private struct FailedCollection: View {
 #if DEBUG
 private struct LoadingError: Error {}
 
-#Preview("Items") { MainView(account: .preview) }
+#Preview("Items") { MainView(account: .preview, collection: .preview { SampleItems.all }) }
 #Preview("Loading") {
     MainView(
         account: .preview,
@@ -230,8 +233,12 @@ private struct LoadingError: Error {}
 #Preview("Failed") { MainView(account: .preview, collection: .preview { throw LoadingError() }) }
 
 private extension ItemCollection {
-    static func preview(fetchItems: @escaping () async throws -> [Item]) -> ItemCollection {
-        ItemCollection(fetchItems: fetchItems, saveItems: { _ in })
+    static func preview(
+        fetchItems: @escaping @MainActor () async throws -> [SavedItem]
+    ) -> ItemCollection {
+        ItemCollection(
+            copy: SampleItems.copy(), fetchItems: fetchItems, saveItems: { _, _ in .now },
+            downloadPhoto: { _ in throw LoadingError() }, isSignedIn: { true })
     }
 }
 
