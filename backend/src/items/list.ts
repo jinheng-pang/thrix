@@ -1,6 +1,6 @@
 import { accountId, json, type SignedInEvent } from "../http";
 import * as aws from "./aws";
-import type { Items } from "./items";
+import type { Item, Items } from "./items";
 import type { ItemPhotos } from "./photos";
 
 /** GET /items */
@@ -12,14 +12,14 @@ export function listHandler(items: Items, photos: ItemPhotos) {
 
     return json(200, {
       next: page.next,
-      items: await Promise.all(
-        page.items.map(async ({ mainPhoto, ...item }) => ({
-          ...item,
-          mainPhoto: { id: mainPhoto, small: await photos.smallLink(account, mainPhoto) },
-        })),
-      ),
+      items: await Promise.all(page.items.map((item) => listed(account, item, photos))),
     });
   };
+}
+
+/** An item as the app gets it in the collection, with a link to its main photo's small copy. */
+export async function listed(account: string, { mainPhoto, ...item }: Item, photos: ItemPhotos) {
+  return { ...item, mainPhoto: { id: mainPhoto, small: await photos.smallLink(account, mainPhoto) } };
 }
 
 export const handler = listHandler(aws.items, aws.photos);

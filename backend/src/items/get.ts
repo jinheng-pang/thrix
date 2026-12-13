@@ -2,6 +2,7 @@ import { accountId, json, type SignedInEvent } from "../http";
 import * as aws from "./aws";
 import { isId } from "./batch";
 import type { Items } from "./items";
+import { listed } from "./list";
 import type { ItemPhotos } from "./photos";
 
 /** GET /items/{id} */
@@ -13,17 +14,12 @@ export function getHandler(items: Items, photos: ItemPhotos) {
     const item = isId(id) ? await items.get(account, id) : undefined;
     if (!item) return json(404, { error: "Not found" });
 
-    const { mainPhoto, extraPhotos, ...rest } = item;
+    const all = [item.mainPhoto, ...item.extraPhotos];
+    const links = await Promise.all(all.map((photo) => photos.fullLink(account, photo)));
     return json(200, {
-      ...rest,
-      mainPhoto: {
-        id: mainPhoto,
-        small: await photos.smallLink(account, mainPhoto),
-        full: await photos.fullLink(account, mainPhoto),
-      },
-      extraPhotos: await Promise.all(
-        extraPhotos.map(async (id) => ({ id, full: await photos.fullLink(account, id) })),
-      ),
+      ...(await listed(account, item, photos)),
+      /** Each photo full size, by its ID: the main photo, then the extra photos. */
+      fullSize: Object.fromEntries(all.map((photo, index) => [photo, links[index]])),
     });
   };
 }

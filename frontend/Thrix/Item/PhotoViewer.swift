@@ -34,7 +34,7 @@ struct PhotoViewer: View {
             .ignoresSafeArea()
             .offset(y: pulled)
             .photoSwitching(photos, index: $index)
-            .accessibilityHint("Swipe down with three fingers to close")
+            // VoiceOver's two-finger scrub closes it, as well as ✕.
             .accessibilityAction(.escape) { dismiss() }
 
             VStack {

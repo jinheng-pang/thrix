@@ -136,9 +136,7 @@ export class Items {
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.table, Key: { account, sk: `item#${id}` } }),
     );
-    if (!Item) return undefined;
-    const { account: _, sk, ...item } = Item;
-    return item as Item;
+    return Item && toItem(Item);
   }
 
   /**
@@ -159,10 +157,15 @@ export class Items {
       }),
     );
     return {
-      items: (Items ?? []).map(({ account, sk, ...item }) => item as Item),
+      items: (Items ?? []).map(toItem),
       next: LastEvaluatedKey && Buffer.from(LastEvaluatedKey.sk).toString("base64url"),
     };
   }
+}
+
+/** An item's row, without the table's keys. */
+function toItem({ account, sk, ...item }: Record<string, unknown>): Item {
+  return item as unknown as Item;
 }
 
 /** How many more items saving `count` in place of `before` makes. */

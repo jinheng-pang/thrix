@@ -377,7 +377,7 @@ describe("Listing the collection", () => {
 });
 
 describe("Getting one item", () => {
-  test("gives it as the list does, with links to its full-size photos for an hour", async () => {
+  test("gives it as the list does, plus links to its full-size photos for an hour", async () => {
     const endpoint = await itemsEndpoint();
     const batch = newBatch(1, { extraPhotos: 2, notes: "Hole on the left cuff" });
     await endpoint.log(batch, "mia");
@@ -385,26 +385,18 @@ describe("Getting one item", () => {
 
     const item = await endpoint.get(sent.id, "mia");
 
-    expect(item).toEqual({
-      httpStatus: 200,
-      id: sent.id,
-      batch: batch.id,
-      loggedAt: "2026-12-13T10:00:00.000Z",
-      position: 0,
-      mainPhoto: {
-        id: sent.mainPhoto,
-        small: expect.stringMatching(/^https:/),
-        full: expect.stringMatching(/^https:/),
-      },
-      extraPhotos: sent.extraPhotos.map((id) => ({ id, full: expect.stringMatching(/^https:/) })),
-      notes: "Hole on the left cuff",
-    });
-    const links: string[] = [item.mainPhoto.full, ...item.extraPhotos.map(({ full }: any) => full)];
-    expect(links.map((link) => new URL(link).pathname)).toEqual([
-      `/items/mia/${sent.mainPhoto}`,
-      ...sent.extraPhotos.map((id) => `/items/mia/${id}`),
-    ]);
-    for (const link of links) expect(new URL(link).searchParams.get("X-Amz-Expires")).toBe("3600");
+    const { items } = await endpoint.list("mia");
+    const { httpStatus, fullSize, ...rest } = item;
+    expect(httpStatus).toBe(200);
+    expect(rest).toEqual({ ...items[0], mainPhoto: { ...items[0].mainPhoto, small: expect.any(String) } });
+    expect(rest.notes).toBe("Hole on the left cuff");
+    const photos = [sent.mainPhoto, ...sent.extraPhotos];
+    expect(Object.keys(fullSize)).toEqual(photos);
+    for (const photo of photos) {
+      const link = new URL(fullSize[photo]);
+      expect(link.pathname).toBe(`/items/mia/${photo}`);
+      expect(link.searchParams.get("X-Amz-Expires")).toBe("3600");
+    }
   });
 
   test.each<[string, (endpoint: Endpoint) => Promise<string>]>([

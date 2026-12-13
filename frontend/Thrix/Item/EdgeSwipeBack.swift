@@ -9,20 +9,21 @@ struct EdgeSwipeBack: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Controller, context: Context) {}
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        private weak var usual: UIGestureRecognizerDelegate?
+        /// The swipe's own delegate, given back when the page goes.
+        private weak var originalDelegate: UIGestureRecognizerDelegate?
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             guard let swipe = navigationController?.interactivePopGestureRecognizer,
                 swipe.delegate !== self
             else { return }
-            usual = swipe.delegate
+            originalDelegate = swipe.delegate
             swipe.delegate = self
         }
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            navigationController?.interactivePopGestureRecognizer?.delegate = usual
+            navigationController?.interactivePopGestureRecognizer?.delegate = originalDelegate
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
