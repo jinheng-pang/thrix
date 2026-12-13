@@ -20,6 +20,11 @@ final class FullPhotos {
         try? jpeg.write(to: file(photo), options: .atomic)
     }
 
+    /// Lets go of a photo, as when its item is deleted.
+    func remove(_ photo: UUID) {
+        try? FileManager.default.removeItem(at: file(photo))
+    }
+
     /// The photo, ready to draw, or nil if it isn't kept.
     func photo(_ photo: UUID) async -> UIImage? {
         let file = file(photo)

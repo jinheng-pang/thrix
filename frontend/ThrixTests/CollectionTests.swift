@@ -26,6 +26,7 @@ struct CollectionTests {
         ItemCollection(
             copy: PhoneCopy(folder: folder), fullPhotos: FullPhotos(folder: cache),
             fetchItems: store.fetch, fetchItem: store.fetchOne, saveItems: store.save,
+            editItem: store.edit, deleteItem: store.delete,
             downloadPhoto: store.download, downloadFullPhoto: store.downloadFull,
             isSignedIn: { [store] in store.isSignedIn }, now: { [clock] in clock.now })
     }
@@ -209,7 +210,7 @@ struct CollectionTests {
         return linked
     }
 
-    private static let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 40))
+    fileprivate static let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 40))
         .image { _ in }.jpegData(compressionQuality: 0.8)!
 
     private func firstItem(_ collection: ItemCollection) -> Item? {
@@ -307,6 +308,98 @@ struct CollectionTests {
         #expect(await collection.refresh(Item(item)) == .unreachable)
 
         #expect(collection.item(item.id)?.notes == "Wool")
+    }
+
+    // MARK: Editing and deleting
+
+    @Test func showsAnEditOnceItsSavedAndKeepsItForOffline() async throws {
+        let saved = withExtraPhoto(notes: "Wool")
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        let label = BatchToSave.Photo(id: UUID(), file: try TestPhotos.file(width: 300, height: 400))
+        let edit = EditToSave(extraPhotos: [.kept(saved.extraPhotos[0]), .new(label)], notes: "Wool, mended")
+
+        #expect(try await collection.edit(Item(saved), to: edit) == .saved)
+
+        #expect(collection.item(saved.id)?.notes == "Wool, mended")
+        #expect(collection.item(saved.id)?.extraPhotos == [saved.extraPhotos[0], label.id])
+        // The new photo was just sent, so it isn't downloaded again, even offline.
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        let item = try #require(nextTime.item(saved.id))
+        #expect(item.notes == "Wool, mended")
+        #expect(await nextTime.fullPhoto(label.id, of: item) != nil)
+    }
+
+    @Test func anEditOfAnItemDeletedOnAnotherPhoneTakesItOut() async throws {
+        let deleted = withExtraPhoto(), kept = withExtraPhoto()
+        store.items = [deleted, kept]
+        let collection = open()
+        await collection.load()
+        store.items = [kept]
+
+        let edited = try await collection.edit(Item(deleted), to: EditToSave(extraPhotos: [], notes: "Mine"))
+
+        #expect(edited == .deleted)
+        #expect(ids(collection) == [kept.id])
+    }
+
+    @Test func anEditThatFailsChangesNothing() async throws {
+        let saved = withExtraPhoto(notes: "Wool")
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        store.isOffline = true
+
+        await #expect(throws: URLError.self) {
+            try await collection.edit(Item(saved), to: EditToSave(extraPhotos: [], notes: "Wool, mended"))
+        }
+
+        #expect(collection.item(saved.id)?.notes == "Wool")
+        #expect(collection.item(saved.id)?.extraPhotos == saved.extraPhotos)
+    }
+
+    @Test func deletesAnItemFromThePhoneToo() async throws {
+        let deleted = withExtraPhoto(), kept = withExtraPhoto()
+        store.items = [deleted, kept]
+        let collection = open()
+        await collection.load()
+        #expect(await collection.fullPhoto(deleted.extraPhotos[0], of: Item(deleted)) != nil)
+
+        try await collection.delete(Item(deleted))
+
+        #expect(ids(collection) == [kept.id])
+        #expect(store.items.map(\.id) == [kept.id])
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(ids(nextTime) == [kept.id])
+        #expect(await nextTime.fullPhoto(deleted.extraPhotos[0], of: Item(deleted)) == nil)
+    }
+
+    @Test func deletingTheLastItemLeavesAnEmptyCollection() async throws {
+        let only = withExtraPhoto()
+        store.items = [only]
+        let collection = open()
+        await collection.load()
+
+        try await collection.delete(Item(only))
+
+        #expect(collection.state == .loaded([]))
+    }
+
+    @Test func aDeleteThatFailsKeepsTheItem() async throws {
+        let saved = withExtraPhoto()
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        store.isOffline = true
+
+        await #expect(throws: URLError.self) { try await collection.delete(Item(saved)) }
+
+        #expect(ids(collection) == [saved.id])
     }
 
     @Test func downloadsFullSizePhotosAndKeepsThem() async throws {
@@ -562,6 +655,20 @@ private final class FakeItemStore {
         return FetchedItem(item: item, fullSize: Dictionary(uniqueKeysWithValues: photos.map {
             ($0, URL(string: "https://s3.example.com/full/\($0.uuidString)")!)
         }))
+    }
+
+    /// Saves an edit, as AWS would. Nothing if the item's gone.
+    func edit(_ id: UUID, _ edit: EditToSave) async throws -> FetchedItem? {
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        items[index] = items[index].with(extraPhotos: edit.extraPhotos.map(\.id), notes: edit.notes)
+        for photo in edit.newPhotos { fullPhotos[photo.id] = CollectionTests.jpeg }
+        return try await fetchOne(id)
+    }
+
+    func delete(_ id: UUID) async throws {
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        items.removeAll { $0.id == id }
     }
 
     func downloadFull(_ link: URL) async throws -> Data {

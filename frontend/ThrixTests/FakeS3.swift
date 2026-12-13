@@ -57,6 +57,11 @@ final class FakeS3 {
         return (file, response)
     }
 
+    /// Deletes a file for good, as the backend does with a deleted item's photos.
+    func remove(_ key: String) {
+        files[key] = nil
+    }
+
     /// Whether a copy of a photo has arrived, as the backend would look for it.
     func has(_ photo: UUID, _ copy: String) -> Bool {
         files[FakeBackend.key(photo, copy)] != nil

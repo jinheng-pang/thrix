@@ -62,6 +62,8 @@ final class ItemCollection {
     private let fetchItems: @MainActor () async throws -> [SavedItem]
     private let fetchItem: @MainActor (UUID) async throws -> FetchedItem?
     private let saveItems: SendBatch
+    private let editItem: @MainActor (UUID, EditToSave) async throws -> FetchedItem?
+    private let deleteItem: @MainActor (UUID) async throws -> Void
     private let downloadPhoto: @MainActor (SavedItem) async throws -> Data
     private let downloadFullPhoto: @MainActor (URL) async throws -> Data
     /// Whether the account this collection belongs to is still signed in.
@@ -74,6 +76,8 @@ final class ItemCollection {
         fetchItems: @escaping @MainActor () async throws -> [SavedItem],
         fetchItem: @escaping @MainActor (UUID) async throws -> FetchedItem?,
         saveItems: @escaping SendBatch,
+        editItem: @escaping @MainActor (UUID, EditToSave) async throws -> FetchedItem?,
+        deleteItem: @escaping @MainActor (UUID) async throws -> Void,
         downloadPhoto: @escaping @MainActor (SavedItem) async throws -> Data,
         downloadFullPhoto: @escaping @MainActor (URL) async throws -> Data,
         isSignedIn: @escaping @MainActor () -> Bool,
@@ -84,6 +88,8 @@ final class ItemCollection {
         self.fetchItems = fetchItems
         self.fetchItem = fetchItem
         self.saveItems = saveItems
+        self.editItem = editItem
+        self.deleteItem = deleteItem
         self.downloadPhoto = downloadPhoto
         self.downloadFullPhoto = downloadFullPhoto
         self.isSignedIn = isSignedIn
@@ -215,9 +221,7 @@ final class ItemCollection {
         guard isSignedIn() else { return .unreachable }
 
         guard let fetched else {
-            savedHere.removeAll { $0.id == id }
-            fullSizeLinks[id] = nil
-            if let saved { take(saved.filter { $0.id != id }) }
+            forget(id)
             return .deleted
         }
         fullSizeLinks[id] = (fetched.fullSize, asked)
@@ -225,6 +229,58 @@ final class ItemCollection {
             take(saved.map { $0.id == id ? fetched.item : $0 })
         }
         return .current
+    }
+
+    /// What saving an edit did.
+    enum Edited: Equatable {
+        case saved
+        /// It had been deleted on another phone, and is gone from the collection too.
+        case deleted
+    }
+
+    /// Saves an edit of an item and shows it. If that fails, nothing changes.
+    func edit(_ item: Item, to edit: EditToSave) async throws -> Edited {
+        let asked = now()
+        let fetched = try await editItem(item.id, edit)
+        // The copy was wiped meanwhile, and must stay that way.
+        guard isSignedIn() else { return .saved }
+        guard let fetched else {
+            forget(item.id)
+            return .deleted
+        }
+        fullSizeLinks[item.id] = (fetched.fullSize, asked)
+        savedHere = savedHere.map { $0.id == item.id ? fetched.item : $0 }
+        if let saved { take(saved.map { $0.id == item.id ? fetched.item : $0 }) }
+        await keepFullPhotos(edit.newPhotos)
+        return .saved
+    }
+
+    /// Deletes an item and all its photos, on AWS and the phone, for good. If that fails,
+    /// it's kept.
+    func delete(_ item: Item) async throws {
+        try await deleteItem(item.id)
+        guard isSignedIn() else { return }
+        let photos = [item.mainPhoto] + (self.item(item.id) ?? item).extraPhotos
+        forget(item.id)
+        for photo in photos { fullPhotos.remove(photo) }
+    }
+
+    /// Takes an item that's gone from AWS out of the collection.
+    private func forget(_ id: UUID) {
+        savedHere.removeAll { $0.id == id }
+        fullSizeLinks[id] = nil
+        if let saved { take(saved.filter { $0.id != id }) }
+    }
+
+    /// So photos that were just sent show without being downloaded.
+    private func keepFullPhotos(_ photos: [BatchToSave.Photo]) async {
+        for photo in photos {
+            let file = photo.file
+            let jpeg = await Task.detached(priority: .utility) {
+                try? autoreleasepool { try PhotoCopy.full.jpeg(of: file) }
+            }.value
+            if let jpeg, isSignedIn() { fullPhotos.keep(jpeg, of: photo.id) }
+        }
     }
 
     /// One of an item's photos full size. It's kept where iOS can clear it, so opening the
@@ -293,7 +349,8 @@ final class ItemCollection {
         let account = session.account
         return ItemCollection(
             copy: .live, fullPhotos: .live, fetchItems: storage.items, fetchItem: storage.item,
-            saveItems: save, downloadPhoto: storage.smallPhoto,
+            saveItems: save, editItem: storage.edit, deleteItem: storage.delete,
+            downloadPhoto: storage.smallPhoto,
             downloadFullPhoto: storage.fullPhoto, isSignedIn: { session.account == account })
     }
 }

@@ -50,31 +50,7 @@ struct ItemStorage {
         let path = "/items/batches/\(batch.id.text)"
         let body = SaveBody(batch)
         let links = try await uploadLinks(path, body)
-
-        let photos = batch.photos
-        let needed = Dictionary(grouping: links) { $0.photo.lowercased() }
-        let sending = photos.filter { needed[$0.id.text] != nil }
-        var done = photos.count - sending.count
-        progress(done, photos.count)
-
-        // Waits for every upload to finish or stop before going on, even when one fails,
-        // so none can land after this try is over.
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            var waiting = sending[...]
-            func sendNext(_ group: inout ThrowingTaskGroup<Void, Error>) {
-                guard let photo = waiting.popFirst() else { return }
-                let copies = needed[photo.id.text] ?? []
-                group.addTask { [sendToS3] in
-                    try await Self.upload(photo.file, copies, send: sendToS3)
-                }
-            }
-            for _ in 0..<Self.uploadsAtOnce { sendNext(&group) }
-            while try await group.next() != nil {
-                done += 1
-                progress(done, photos.count)
-                sendNext(&group)
-            }
-        }
+        try await send(batch.photos, links, progress: progress)
 
         let reply = try await backend.call("PUT", path, json: body)
         try check(reply, expecting: [200, 201])
@@ -112,21 +88,31 @@ struct ItemStorage {
     /// collection, as when it was deleted on another phone.
     func item(_ id: UUID) async throws -> FetchedItem? {
         let reply = try await backend.call("GET", "/items/\(id.text)")
-        // Only the backend's own answer means it's gone. API Gateway says 404 too, for a
-        // route it doesn't have yet.
-        if reply.response.statusCode == 404,
-            (try? JSONDecoder().decode(NotFound.self, from: reply.data))?.error == "Not found"
-        {
-            return nil
-        }
+        if isGone(reply) { return nil }
         try check(reply, expecting: [200])
-        let listed = try SavedItem.decoder.decode(CollectionPage.Listed.self, from: reply.data)
-        let links = try JSONDecoder().decode(FullSizeLinks.self, from: reply.data).fullSize
-        return FetchedItem(
-            item: listed.saved,
-            fullSize: Dictionary(uniqueKeysWithValues: links.compactMap { photo, link in
-                UUID(uuidString: photo).map { ($0, link) }
-            }))
+        return try FetchedItem(reply.data)
+    }
+
+    /// Saves an edit of an item, sending only its new photos. All of it is saved, or none.
+    /// The last edit saved wins. Nil if the item isn't in the account's collection, as
+    /// when it was deleted on another phone. Throws `URLError` offline.
+    func edit(_ id: UUID, to edit: EditToSave) async throws -> FetchedItem? {
+        let path = "/items/\(id.text)"
+        let body = EditBody(edit)
+        let links = try await uploadLinks(path, body)
+        try await send(edit.newPhotos, links) { _, _ in }
+
+        let reply = try await backend.call("PUT", path, json: body)
+        if isGone(reply) { return nil }
+        try check(reply, expecting: [200])
+        return try FetchedItem(reply.data)
+    }
+
+    /// Deletes an item and all its photos, for good. One that's already gone counts as
+    /// deleted. Throws `URLError` offline.
+    func delete(_ id: UUID) async throws {
+        let reply = try await backend.call("DELETE", "/items/\(id.text)")
+        try check(reply, expecting: [204])
     }
 
     /// Downloads a photo full size, by a link `item(_:)` gave. Throws
@@ -144,10 +130,49 @@ struct ItemStorage {
 
     // MARK: Steps
 
-    private func uploadLinks(_ path: String, _ body: SaveBody) async throws -> [UploadLink] {
+    private func uploadLinks(_ path: String, _ body: some Encodable) async throws -> [UploadLink] {
         let reply = try await backend.call("POST", "\(path)/uploads", json: body)
+        // Gone, which saving it will say too.
+        if isGone(reply) { return [] }
         try check(reply, expecting: [200])
         return try JSONDecoder().decode(UploadLinks.self, from: reply.data).uploads
+    }
+
+    /// Sends each photo the backend gave links for. `progress` hears how many of these
+    /// photos are in, out of how many.
+    private func send(
+        _ photos: [BatchToSave.Photo], _ links: [UploadLink], progress: (_ done: Int, _ total: Int) -> Void
+    ) async throws {
+        let needed = Dictionary(grouping: links) { $0.photo.lowercased() }
+        let sending = photos.filter { needed[$0.id.text] != nil }
+        var done = photos.count - sending.count
+        progress(done, photos.count)
+
+        // Waits for every upload to finish or stop before going on, even when one fails,
+        // so none can land after this try is over.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            var waiting = sending[...]
+            func sendNext(_ group: inout ThrowingTaskGroup<Void, Error>) {
+                guard let photo = waiting.popFirst() else { return }
+                let copies = needed[photo.id.text] ?? []
+                group.addTask { [sendToS3] in
+                    try await Self.upload(photo.file, copies, send: sendToS3)
+                }
+            }
+            for _ in 0..<Self.uploadsAtOnce { sendNext(&group) }
+            while try await group.next() != nil {
+                done += 1
+                progress(done, photos.count)
+                sendNext(&group)
+            }
+        }
+    }
+
+    /// Whether the backend says the account has no such item. Only its own answer means
+    /// that: API Gateway says 404 too, for a route it doesn't have yet.
+    private func isGone(_ reply: Backend.Reply) -> Bool {
+        reply.response.statusCode == 404
+            && (try? JSONDecoder().decode(NotFound.self, from: reply.data))?.error == "Not found"
     }
 
     private func check(_ reply: Backend.Reply, expecting statuses: Set<Int>) throws {
@@ -213,6 +238,55 @@ struct SavedItem: Codable, Equatable, Sendable {
 struct FetchedItem: Equatable, Sendable {
     let item: SavedItem
     let fullSize: [UUID: URL]
+}
+
+extension FetchedItem {
+    /// From the backend's reply about one item.
+    fileprivate init(_ data: Data) throws {
+        let listed = try SavedItem.decoder.decode(CollectionPage.Listed.self, from: data)
+        let links = try JSONDecoder().decode(FullSizeLinks.self, from: data).fullSize
+        self.init(
+            item: listed.saved,
+            fullSize: Dictionary(uniqueKeysWithValues: links.compactMap { photo, link in
+                UUID(uuidString: photo).map { ($0, link) }
+            }))
+    }
+}
+
+/// An edit of an item as it's saved to AWS: its extra photos and notes as they should be now.
+struct EditToSave: Sendable {
+    enum ExtraPhoto: Sendable {
+        /// One it has already.
+        case kept(UUID)
+        /// One added in this edit, still to be sent.
+        case new(BatchToSave.Photo)
+
+        var id: UUID {
+            switch self {
+            case .kept(let id): id
+            case .new(let photo): photo.id
+            }
+        }
+    }
+
+    /// In the order they should be shown.
+    let extraPhotos: [ExtraPhoto]
+    let notes: String
+
+    var newPhotos: [BatchToSave.Photo] {
+        extraPhotos.compactMap { if case .new(let photo) = $0 { photo } else { nil } }
+    }
+}
+
+/// An edit as the backend reads it.
+private struct EditBody: Encodable {
+    let extraPhotos: [String]
+    let notes: String
+
+    init(_ edit: EditToSave) {
+        extraPhotos = edit.extraPhotos.map(\.id.text)
+        notes = edit.notes
+    }
 }
 
 private struct FullSizeLinks: Decodable {
