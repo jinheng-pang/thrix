@@ -9,6 +9,8 @@ struct MainView: View {
     @State private var jumpToTopCount = 0
     @State private var openItems: [Item] = []
     @State private var isLogging = false
+    /// How many items have been deleted, so "Item deleted" shows after each.
+    @State private var deletedCount = 0
 
     init(account: Account, collection: ItemCollection) {
         self.account = account
@@ -32,9 +34,23 @@ struct MainView: View {
             .foregroundStyle(Color.ink)
             .safeAreaInset(edge: .bottom) {
                 TabBar(selection: tab, onSelect: select) { isLogging = true }
+                    .overlay(alignment: .top) {
+                        if deletedCount > 0 {
+                            DeletedToast()
+                                .offset(y: -66)
+                                // Starts the four seconds again for another delete.
+                                .id(deletedCount)
+                        }
+                    }
             }
             .toolbar(.hidden)
-            .navigationDestination(for: Item.self) { ItemPage(collection: collection, opened: $0) }
+            .navigationDestination(for: Item.self) { item in
+                ItemPage(collection: collection, opened: item) {
+                    // Back to the collection where it was, with the tile gone.
+                    openItems = []
+                    deletedCount += 1
+                }
+            }
         }
         .fullScreenCover(isPresented: $isLogging) {
             NewItemPicker(
@@ -52,6 +68,29 @@ struct MainView: View {
         tab = .collection
         jumpToTopCount += 1
         isLogging = false
+    }
+}
+
+/// Says an item was deleted, for four seconds, and VoiceOver reads it out.
+private struct DeletedToast: View {
+    @State private var isShown = true
+
+    var body: some View {
+        if isShown {
+            Label("Item deleted", systemImage: "checkmark")
+                .font(.manrope(14, .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(Color.ink, in: .capsule)
+                .shadow(color: .black.opacity(0.2), radius: 12, y: 10)
+                .transition(.opacity)
+                .onAppear { AccessibilityNotification.Announcement("Item deleted").post() }
+                .task {
+                    try? await Task.sleep(for: .seconds(4))
+                    withAnimation { isShown = false }
+                }
+        }
     }
 }
 

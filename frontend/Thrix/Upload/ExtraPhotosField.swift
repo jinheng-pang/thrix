@@ -97,7 +97,7 @@ struct ExtraPhotosField: View {
 }
 
 /// Five fit in one row, even on a small phone.
-private struct TileSize: ViewModifier {
+struct TileSize: ViewModifier {
     func body(content: Content) -> some View {
         content
             .aspectRatio(1, contentMode: .fit)
@@ -105,7 +105,8 @@ private struct TileSize: ViewModifier {
     }
 }
 
-private extension NewPhoto {
+extension NewPhoto {
+    /// What's wrong with it, under the photos.
     var problemText: String? {
         if state == .failed { return "Couldn't load. Tap ! to retry" }
         if case .failed(let problem) = check { return problem.message }

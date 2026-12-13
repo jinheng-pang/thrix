@@ -6,6 +6,8 @@ struct ItemPage: View {
     let collection: ItemCollection
     /// The item as it was when it was tapped.
     let opened: Item
+    /// Called once it's deleted on the edit page.
+    var onDeleted: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     /// Which photo is showing, shared with the full-screen viewer.
@@ -44,7 +46,18 @@ struct ItemPage: View {
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
-        .navigationDestination(isPresented: $isEditing) { ComingSoonPage(title: "Edit item") }
+        .fullScreenCover(isPresented: $isEditing) {
+            EditItemPage(
+                collection: collection, item: item,
+                onDeleted: {
+                    isEditing = false
+                    onDeleted()
+                },
+                onGone: {
+                    isEditing = false
+                    dismiss()
+                })
+        }
         .fullScreenCover(isPresented: $isViewing) {
             PhotoViewer(photos: photos, index: $index, onTryAgain: tryAgain)
         }
