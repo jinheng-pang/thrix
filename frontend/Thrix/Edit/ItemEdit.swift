@@ -100,16 +100,6 @@ final class ItemEdit {
         for photo in newPhotos { photo.checkAgain() }
     }
 
-    // MARK: Notes
-
-    var notesCount: String? { NotesLimit.count(notes) }
-
-    /// If the notes are now over the limit, cuts short what was just typed or pasted.
-    func limitNotes(was old: String) {
-        let cut = NotesLimit.cut(notes, was: old)
-        if cut != notes { notes = cut }
-    }
-
     // MARK: Saving
 
     /// What the button at the bottom does. The first that applies wins.
@@ -179,6 +169,11 @@ final class ItemEdit {
             deleteStep = .failed(SaveFailure(error))
             return false
         }
+    }
+
+    /// Once the sheet closes, so it starts afresh next time.
+    func forgetDeleteProblem() {
+        if case .failed = deleteStep { deleteStep = .ready }
     }
 }
 

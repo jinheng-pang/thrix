@@ -85,9 +85,11 @@ private struct DeletedToast: View {
                 .background(Color.ink, in: .capsule)
                 .shadow(color: .black.opacity(0.2), radius: 12, y: 10)
                 .transition(.opacity)
-                .onAppear { AccessibilityNotification.Announcement("Item deleted").post() }
                 .task {
-                    try? await Task.sleep(for: .seconds(4))
+                    // VoiceOver drops what's said while the screen is still changing.
+                    try? await Task.sleep(for: .milliseconds(600))
+                    AccessibilityNotification.Announcement("Item deleted").post()
+                    try? await Task.sleep(for: .seconds(3.4))
                     withAnimation { isShown = false }
                 }
         }

@@ -97,15 +97,6 @@ final class NewItem: Identifiable {
             },
             notes: notes)
     }
-
-    /// Shows how many characters the notes have, near the limit.
-    var notesCount: String? { NotesLimit.count(notes) }
-
-    /// If the notes are now over the limit, cuts short what was just typed or pasted.
-    func limitNotes(was old: String) {
-        let cut = NotesLimit.cut(notes, was: old)
-        if cut != notes { notes = cut }
-    }
 }
 
 /// Why a main photo wasn't replaced.

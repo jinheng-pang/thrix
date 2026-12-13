@@ -13,7 +13,9 @@ struct EditItemPage: View {
     @State private var edit: ItemEdit
     @State private var mainPhoto: UIImage?
     @State private var isDiscarding = false
+    @State private var isDiscarded = false
     @State private var isDeleting = false
+    @State private var isDeleted = false
     @State private var isGone = false
     @FocusState private var isTyping: Bool
 
@@ -40,10 +42,7 @@ struct EditItemPage: View {
                     VStack(alignment: .leading, spacing: 22) {
                         mainPhotoRow
                         EditPhotosField(edit: edit, collection: collection).id(Part.extraPhotos)
-                        NotesField(
-                            notes: $edit.notes, count: edit.notesCount, limit: edit.limitNotes,
-                            isTyping: $isTyping
-                        ) {
+                        NotesField(notes: $edit.notes, isTyping: $isTyping) {
                             scroller.scrollTo(Part.notes, anchor: .bottom)
                         }
                         .id(Part.notes)
@@ -69,11 +68,17 @@ struct EditItemPage: View {
         .foregroundStyle(Color.ink)
         .disabled(edit.nextStep == .saving)
         .task { mainPhoto = await collection.photo(of: edit.item) }
-        .sheet(isPresented: $isDiscarding) { discardSheet }
-        .sheet(isPresented: $isDeleting) {
+        // Each sheet closes before the page does, rather than both at once.
+        .sheet(isPresented: $isDiscarding, onDismiss: { if isDiscarded { dismiss() } }) { discardSheet }
+        .sheet(
+            isPresented: $isDeleting,
+            onDismiss: {
+                if isDeleted { onDeleted() } else { edit.forgetDeleteProblem() }
+            }
+        ) {
             DeleteSheet(edit: edit, photo: mainPhoto) {
+                isDeleted = true
                 isDeleting = false
-                onDeleted()
             }
         }
         .alert("This item was deleted.", isPresented: $isGone) {
@@ -101,10 +106,7 @@ struct EditItemPage: View {
     /// The main photo, which can't be changed here.
     private var mainPhotoRow: some View {
         HStack(spacing: 14) {
-            Color.blank
-                .overlay {
-                    if let mainPhoto { Image(uiImage: mainPhoto).resizable().scaledToFill() }
-                }
+            PhotoOrBlank(image: mainPhoto)
                 .frame(width: 92, height: 112)
                 .clipShape(.rect(cornerRadius: 20))
                 .accessibilityHidden(true)
@@ -201,8 +203,8 @@ struct EditItemPage: View {
     private var discardSheet: some View {
         MessageSheet(title: "Discard your changes?") {
             Button("Discard") {
+                isDiscarded = true
                 isDiscarding = false
-                dismiss()
             }
             .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, color: .danger, border: .dangerOutline))
             Button("Keep editing") { isDiscarding = false }
@@ -243,10 +245,7 @@ private struct DeleteSheet: View {
         let step = edit.deleteStep
         ScrollView {
             VStack(spacing: 0) {
-                Color.blank
-                    .overlay {
-                        if let photo { Image(uiImage: photo).resizable().scaledToFill() }
-                    }
+                PhotoOrBlank(image: photo)
                     .frame(width: 72, height: 72)
                     .clipShape(.rect(cornerRadius: 20))
                     .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white, lineWidth: 3))
@@ -283,12 +282,7 @@ private struct DeleteSheet: View {
             .padding(.top, 34)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .foregroundStyle(Color.ink)
-        .presentationDetents([.height(height)])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(34)
-        .presentationBackground(.white)
+        .sheetStyle(height: height)
         // Can't be swiped away while it's deleting.
         .interactiveDismissDisabled(step == .deleting)
     }

@@ -50,6 +50,11 @@ final class ItemCollection {
     /// Items saved from this phone that AWS hasn't listed yet, so a fetch that started
     /// before they were saved doesn't hide them.
     @ObservationIgnored private var savedHere: [SavedItem] = []
+    /// Items edited (as they are now) or deleted (nil) from this phone, and the change's
+    /// number, so a fetch that started before the change doesn't undo it.
+    @ObservationIgnored private var changedHere: [UUID: (item: SavedItem?, number: Int)] = [:]
+    /// How many edits and deletes there have been.
+    @ObservationIgnored private var changeCount = 0
     /// Links to each item's photos full size, by item, and when they came from AWS.
     @ObservationIgnored private var fullSizeLinks: [UUID: (links: [UUID: URL], fetchedAt: Date)] = [:]
     /// Items being checked on AWS, so each is only fetched once at a time.
@@ -114,12 +119,13 @@ final class ItemCollection {
         }
         do {
             let asked = now()
+            let changesBefore = changeCount
             let fetched = try await fetchItems()
             // The copy was wiped meanwhile, and must stay that way.
             guard isSignedIn() else { return }
             let listed = Set(fetched.map(\.id))
             savedHere.removeAll { listed.contains($0.id) }
-            let items = savedHere + fetched
+            let items = withChangesHere(since: changesBefore, to: savedHere + fetched)
             copy.keep(items)
             show(items)
             fetchedAt = asked
@@ -215,10 +221,15 @@ final class ItemCollection {
 
     private func fetchOne(_ id: UUID) async -> Refreshed {
         let asked = now()
+        let changesBefore = changeCount
         let fetched: FetchedItem?
         do { fetched = try await fetchItem(id) } catch { return .unreachable }
         // The copy was wiped meanwhile, and must stay that way.
         guard isSignedIn() else { return .unreachable }
+        // Changed from this phone since it was asked for, so this answer is out of date.
+        if let change = changedHere[id], change.number > changesBefore {
+            return change.item == nil ? .deleted : .current
+        }
 
         guard let fetched else {
             forget(id)
@@ -241,17 +252,34 @@ final class ItemCollection {
     /// Saves an edit of an item and shows it. If that fails, nothing changes.
     func edit(_ item: Item, to edit: EditToSave) async throws -> Edited {
         let asked = now()
-        let fetched = try await editItem(item.id, edit)
+        // Made while it saves, so the new photos show without being downloaded.
+        let files = edit.newPhotos.map { ($0.id, $0.file) }
+        let copies = Task.detached(priority: .utility) {
+            files.compactMap { id, file in
+                (try? autoreleasepool { try PhotoCopy.full.jpeg(of: file) }).map { (id, $0) }
+            }
+        }
+        let fetched: FetchedItem?
+        do { fetched = try await editItem(item.id, edit) } catch {
+            copies.cancel()
+            throw error
+        }
         // The copy was wiped meanwhile, and must stay that way.
         guard isSignedIn() else { return .saved }
         guard let fetched else {
             forget(item.id)
             return .deleted
         }
+        let before = self.item(item.id) ?? item
+        changeCount += 1
+        changedHere[item.id] = (fetched.item, changeCount)
         fullSizeLinks[item.id] = (fetched.fullSize, asked)
         savedHere = savedHere.map { $0.id == item.id ? fetched.item : $0 }
         if let saved { take(saved.map { $0.id == item.id ? fetched.item : $0 }) }
-        await keepFullPhotos(edit.newPhotos)
+        for photo in before.extraPhotos where !fetched.item.extraPhotos.contains(photo) {
+            fullPhotos.remove(photo)
+        }
+        for (id, jpeg) in await copies.value where isSignedIn() { fullPhotos.keep(jpeg, of: id) }
         return .saved
     }
 
@@ -267,19 +295,20 @@ final class ItemCollection {
 
     /// Takes an item that's gone from AWS out of the collection.
     private func forget(_ id: UUID) {
+        changeCount += 1
+        changedHere[id] = (nil, changeCount)
         savedHere.removeAll { $0.id == id }
         fullSizeLinks[id] = nil
         if let saved { take(saved.filter { $0.id != id }) }
     }
 
-    /// So photos that were just sent show without being downloaded.
-    private func keepFullPhotos(_ photos: [BatchToSave.Photo]) async {
-        for photo in photos {
-            let file = photo.file
-            let jpeg = await Task.detached(priority: .utility) {
-                try? autoreleasepool { try PhotoCopy.full.jpeg(of: file) }
-            }.value
-            if let jpeg, isSignedIn() { fullPhotos.keep(jpeg, of: photo.id) }
+    /// The fetched items, with the edits and deletes made from this phone after the fetch
+    /// started. Those made before it, AWS has already.
+    private func withChangesHere(since number: Int, to fetched: [SavedItem]) -> [SavedItem] {
+        changedHere = changedHere.filter { $0.value.number > number }
+        return fetched.compactMap { item in
+            guard let change = changedHere[item.id] else { return item }
+            return change.item
         }
     }
 

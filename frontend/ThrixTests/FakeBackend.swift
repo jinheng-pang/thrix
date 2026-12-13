@@ -176,13 +176,6 @@ final class FakeBackend {
         return nil
     }
 
-    /// Changes an item on AWS, as if from another phone.
-    func change(_ id: UUID, extraPhotos: [UUID]? = nil, notes: String? = nil) {
-        guard let (batch, position) = find(id.uuidString) else { return }
-        if let extraPhotos { batches[batch]![position]["extraPhotos"] = extraPhotos.map { $0.uuidString.lowercased() } }
-        if let notes { batches[batch]![position]["notes"] = notes }
-    }
-
     private func editUploads(_ id: String, _ edit: [String: Any]) -> (Int, [String: Any]) {
         guard let (batch, position) = find(id) else { return (404, ["error": "Not found"]) }
         let had = batches[batch]![position]["extraPhotos"] as? [String] ?? []

@@ -22,10 +22,7 @@ struct ItemFields: View {
                 }
                 .id(Part.mainPhoto)
                 ExtraPhotosField(item: item).id(Part.extraPhotos)
-                NotesField(
-                    notes: Bindable(item).notes, count: item.notesCount, limit: item.limitNotes,
-                    isTyping: isTyping
-                ) {
+                NotesField(notes: Bindable(item).notes, isTyping: isTyping) {
                     scroller.scrollTo(Part.notes, anchor: .bottom)
                 }
                 .id(Part.notes)

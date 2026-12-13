@@ -32,11 +32,32 @@ struct MessageSheet<Buttons: View>: View {
             .padding(.top, 38)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .foregroundStyle(Color.ink)
-        .presentationDetents([.height(height)])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(34)
-        .presentationBackground(.white)
+        .sheetStyle(height: height)
+    }
+}
+
+extension ScrollView {
+    /// A white sheet as tall as what's in it, sliding up from the bottom.
+    func sheetStyle(height: CGFloat) -> some View {
+        scrollBounceBehavior(.basedOnSize)
+            .foregroundStyle(Color.ink)
+            .presentationDetents([.height(height)])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(34)
+            .presentationBackground(.white)
+    }
+}
+
+/// A photo filling its space, or a blank one until there is a photo.
+struct PhotoOrBlank: View {
+    let image: UIImage?
+
+    var body: some View {
+        Color.blank
+            // Filling a plain colour stops a wide photo stretching the space.
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+            }
+            .clipped()
     }
 }

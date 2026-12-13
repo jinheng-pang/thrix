@@ -58,15 +58,6 @@ struct EditItemTests {
         #expect(edit.hasChanges)
     }
 
-    @Test func notesStopAtAThousandCharacters() {
-        let old = edit.notes
-        edit.notes = String(repeating: "a", count: 1001)
-        edit.limitNotes(was: old)
-
-        #expect(edit.notes.count == 1000)
-        #expect(edit.notesCount == "1,000 / 1,000")
-    }
-
     @Test func holdsFiveExtraPhotosAtMost() async {
         #expect(edit.mostExtraPicks == 3)
         edit.addExtraShot(.sample)
@@ -143,10 +134,10 @@ struct EditItemTests {
 
     @Test func isLockedWhileSaving() async {
         edit.notes = "Wool, $8"
-        store.holdsSaves = true
+        store.holdsAnswers = true
 
         let saving = Task { await edit.save() }
-        await store.waitForSave()
+        await store.waitForCall()
         #expect(edit.nextStep == .saving)
         #expect(!edit.nextStep.isEnabled)
 
@@ -214,13 +205,23 @@ struct EditItemTests {
         #expect(await edit.delete())
     }
 
+    @Test func aFailedDeleteIsForgottenOnceTheSheetCloses() async {
+        store.failure = URLError(.notConnectedToInternet)
+        _ = await edit.delete()
+
+        edit.forgetDeleteProblem()
+
+        #expect(edit.deleteStep == .ready)
+        #expect(edit.deleteStep.problem == nil)
+    }
+
     @Test func isBusyWhileDeleting() async {
-        store.holdsSaves = true
+        store.holdsAnswers = true
         #expect(edit.deleteStep == .ready)
         #expect(edit.deleteStep.label == "Delete item")
 
         let deleting = Task { await edit.delete() }
-        await store.waitForSave()
+        await store.waitForCall()
         #expect(edit.deleteStep == .deleting)
 
         store.answer(with: .success(.saved))
@@ -235,8 +236,8 @@ private final class FakeEditStore {
     private(set) var deletes = 0
     var result = ItemCollection.Edited.saved
     var failure: Error?
-    /// Saves and deletes wait until `answer(with:)`.
-    var holdsSaves = false
+    /// Saves and deletes wait until `answer(with:)`; a delete takes any success.
+    var holdsAnswers = false
     private var held: CheckedContinuation<ItemCollection.Edited, Error>?
 
     func save(_ edit: EditToSave) async throws -> ItemCollection.Edited {
@@ -251,12 +252,12 @@ private final class FakeEditStore {
     }
 
     private func answer() async throws -> ItemCollection.Edited {
-        if holdsSaves { return try await withCheckedThrowingContinuation { held = $0 } }
+        if holdsAnswers { return try await withCheckedThrowingContinuation { held = $0 } }
         if let failure { throw failure }
         return result
     }
 
-    func waitForSave() async {
+    func waitForCall() async {
         for _ in 0..<1000 where held == nil { await Task.yield() }
     }
 

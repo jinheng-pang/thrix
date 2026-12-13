@@ -333,6 +333,60 @@ struct CollectionTests {
         #expect(await nextTime.fullPhoto(label.id, of: item) != nil)
     }
 
+    @Test func anEditWhileFetchingIsntUndone() async throws {
+        let saved = withExtraPhoto(notes: "Wool")
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+
+        _ = try await collection.edit(Item(saved), to: EditToSave(extraPhotos: [], notes: "Wool, mended"))
+        // The fetch answers with the list as it was before the edit.
+        await store.answerFetches()
+        await loading.value
+
+        #expect(collection.item(saved.id)?.notes == "Wool, mended")
+        // A fetch that starts after it has it anyway.
+        await collection.load()
+        #expect(collection.item(saved.id)?.notes == "Wool, mended")
+    }
+
+    @Test func aDeleteWhileFetchingIsntUndone() async throws {
+        let deleted = withExtraPhoto(), kept = withExtraPhoto()
+        store.items = [deleted, kept]
+        let collection = open()
+        await collection.load()
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+
+        try await collection.delete(Item(deleted))
+        await store.answerFetches()
+        await loading.value
+
+        #expect(ids(collection) == [kept.id])
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(ids(nextTime) == [kept.id])
+    }
+
+    @Test func letsGoOfPhotosAnEditRemoved() async throws {
+        let saved = withExtraPhoto()
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        let removed = saved.extraPhotos[0]
+        #expect(await collection.fullPhoto(removed, of: Item(saved)) != nil)
+
+        _ = try await collection.edit(Item(saved), to: EditToSave(extraPhotos: [], notes: ""))
+
+        store.isOffline = true
+        #expect(await collection.fullPhoto(removed, of: Item(saved)) == nil)
+    }
+
     @Test func anEditOfAnItemDeletedOnAnotherPhoneTakesItOut() async throws {
         let deleted = withExtraPhoto(), kept = withExtraPhoto()
         store.items = [deleted, kept]

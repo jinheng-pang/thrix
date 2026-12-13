@@ -3,10 +3,6 @@ import SwiftUI
 /// An item's notes, in a box that grows with them.
 struct NotesField: View {
     @Binding var notes: String
-    /// How many characters there are, near the limit.
-    let count: String?
-    /// Cuts short what was just typed or pasted, if it went over the limit.
-    let limit: (_ old: String) -> Void
     let isTyping: FocusState<Bool>.Binding
     /// Called as they add to the end, when the box may grow behind the keyboard.
     let onAdd: () -> Void
@@ -16,7 +12,7 @@ struct NotesField: View {
             HStack {
                 FieldHeading("Notes")
                 Spacer()
-                if let count {
+                if let count = NotesLimit.count(notes) {
                     Text(count).font(.small).foregroundStyle(Color.muted)
                 }
             }
@@ -40,7 +36,8 @@ struct NotesField: View {
         }
         // Not as they change: the box would keep showing what was cut.
         .onChange(of: notes) { old, new in
-            limit(old)
+            let cut = NotesLimit.cut(new, was: old)
+            if cut != new { notes = cut }
             if isTyping.wrappedValue, new.hasPrefix(old) { onAdd() }
         }
     }

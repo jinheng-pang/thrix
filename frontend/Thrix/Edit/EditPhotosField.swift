@@ -39,12 +39,7 @@ struct EditPhotosField: View {
         )
     }
 
-    /// What's wrong with the new photos, saying each thing once.
-    private var problems: [String] {
-        edit.extraPhotos.compactMap(\.newPhoto?.problemText).reduce(into: []) { texts, text in
-            if !texts.contains(text) { texts.append(text) }
-        }
-    }
+    private var problems: [String] { edit.extraPhotos.compactMap(\.newPhoto).problemTexts }
 
     @ViewBuilder
     private func tile(_ photo: ItemEdit.ExtraPhoto, number: Int) -> some View {
@@ -60,7 +55,7 @@ struct EditPhotosField: View {
                 .buttonStyle(.plain)
                 // There's nothing to tap unless it failed to load.
                 .allowsHitTesting(new.state == .failed)
-                .accessibilityLabel(label(new, number: number))
+                .accessibilityLabel(new.spokenName(extraPhoto: number))
             }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -73,30 +68,9 @@ struct EditPhotosField: View {
             RoundedRectangle(cornerRadius: 20).fill(.white)
                 .shadow(color: .black.opacity(0.06), radius: 5, y: 4)
         }
-        .overlay(alignment: .topTrailing) { removeButton(photo.id, number: number) }
-    }
-
-    private func removeButton(_ id: UUID, number: Int) -> some View {
-        Button { edit.removeExtraPhoto(id) } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .heavy))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(Color.ink.opacity(0.6), in: .circle)
-                // Easier to tap than it looks.
-                .padding(EdgeInsets(top: 5, leading: 12, bottom: 12, trailing: 5))
-                .contentShape(.rect)
+        .overlay(alignment: .topTrailing) {
+            RemovePhotoButton(number: number, inset: 5) { edit.removeExtraPhoto(photo.id) }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Remove extra photo \(number)")
-    }
-
-    private func label(_ photo: NewPhoto, number: Int) -> String {
-        let name = "Extra photo \(number)"
-        if photo.state == .failed { return "\(name) couldn't load. Try again" }
-        if photo.hasProblem { return "\(name), needs fixing" }
-        if photo.state == .loading { return "\(name), loading" }
-        return photo.check == .checking ? "\(name), checking" : name
     }
 
     private var addButton: some View {
@@ -117,7 +91,7 @@ struct EditPhotosField: View {
 }
 
 /// A photo the item has already. A blank tile until it's loaded, full size from the
-/// phone or AWS.
+/// phone or AWS. Offline, it keeps trying.
 private struct KeptPhoto: View {
     let photo: UUID
     let item: Item
@@ -126,11 +100,12 @@ private struct KeptPhoto: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Color.blank
-            .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+        PhotoOrBlank(image: image)
+            .task(id: photo) {
+                while image == nil, !Task.isCancelled {
+                    image = await collection.fullPhoto(photo, of: item)
+                    if image == nil { try? await Task.sleep(for: .seconds(5)) }
+                }
             }
-            .clipped()
-            .task(id: photo) { image = await collection.fullPhoto(photo, of: item) }
     }
 }

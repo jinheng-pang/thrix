@@ -14,6 +14,15 @@ struct ItemPage: View {
     @State private var index = 0
     @State private var isViewing = false
     @State private var isEditing = false
+    /// Why the edit page closed, if the item went with it.
+    @State private var leftEditing: LeftEditing?
+
+    private enum LeftEditing {
+        /// Deleted on the edit page.
+        case deleted
+        /// Deleted on another phone, found when the edit was saved.
+        case gone
+    }
     /// The best copy of each photo so far, by photo ID.
     @State private var loaded: [UUID: UIImage] = [:]
     /// Photos that couldn't be downloaded.
@@ -46,16 +55,26 @@ struct ItemPage: View {
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
-        .fullScreenCover(isPresented: $isEditing) {
+        // The edit page closes before this page does, rather than both at once.
+        .fullScreenCover(
+            isPresented: $isEditing,
+            onDismiss: {
+                switch leftEditing {
+                case .deleted: onDeleted()
+                case .gone: dismiss()
+                case nil: break
+                }
+            }
+        ) {
             EditItemPage(
                 collection: collection, item: item,
                 onDeleted: {
+                    leftEditing = .deleted
                     isEditing = false
-                    onDeleted()
                 },
                 onGone: {
+                    leftEditing = .gone
                     isEditing = false
-                    dismiss()
                 })
         }
         .fullScreenCover(isPresented: $isViewing) {
