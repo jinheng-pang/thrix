@@ -19,7 +19,7 @@ struct ThrixApp: App {
         WindowGroup {
             Group {
                 if let account = session.account {
-                    MainView(account: account)
+                    MainView(account: account, collection: .live(session: session))
                 } else {
                     SignInView()
                 }

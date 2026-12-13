@@ -12,13 +12,15 @@ final class StandIns {
     }
 
     enum Save: Hashable {
+        /// Saves to AWS for real.
+        case real
         case works, fails, isOffline, overDailyCap
     }
 
     static let shared = StandIns()
 
     var check = Check.passes
-    var save = Save.works
+    var save = Save.real
 
     func checkPhoto(for problems: [PhotoProblem]) async throws -> PhotoProblem? {
         try await Task.sleep(for: .seconds(1.5))
@@ -40,7 +42,7 @@ final class StandIns {
             if save != .works, done == total / 2 { break }
         }
         switch save {
-        case .works: return
+        case .real, .works: return
         case .fails: throw NotBuiltYet()
         case .isOffline: throw URLError(.notConnectedToInternet)
         case .overDailyCap: throw ItemStorage.Refusal.dailyCap(100)
@@ -63,7 +65,8 @@ struct StandInsMenu: View {
         }
         .pickerStyle(.menu)
         Picker("Save", selection: $standIns.save) {
-            Text("Works").tag(StandIns.Save.works)
+            Text("To AWS").tag(StandIns.Save.real)
+            Text("Pretend it works").tag(StandIns.Save.works)
             Text("Fails").tag(StandIns.Save.fails)
             Text("No internet").tag(StandIns.Save.isOffline)
             Text("Over the daily cap").tag(StandIns.Save.overDailyCap)
@@ -72,15 +75,25 @@ struct StandInsMenu: View {
     }
 }
 
-/// Items saved since the app opened, on top of the samples.
+/// Items saved since the app opened, on top of the samples. Saves to AWS unless the
+/// test settings say to pretend.
 @MainActor
 final class StandInItems {
     private var saved: [Item] = []
+    private let storage: ItemStorage
+
+    init(storage: ItemStorage) {
+        self.storage = storage
+    }
 
     func fetch() async throws -> [Item] { saved + SampleItems.all }
 
     func save(_ batch: BatchToSave, _ items: [Item], progress: (Int, Int) -> Void) async throws {
-        try await StandIns.shared.pretendToSave(batch, progress: progress)
+        if StandIns.shared.save == .real {
+            try await storage.save(batch, progress: progress)
+        } else {
+            try await StandIns.shared.pretendToSave(batch, progress: progress)
+        }
         saved = items + saved
     }
 }

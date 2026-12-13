@@ -10,7 +10,7 @@ struct MainView: View {
     @State private var openItems: [Item] = []
     @State private var isLogging = false
 
-    init(account: Account, collection: ItemCollection = .live) {
+    init(account: Account, collection: ItemCollection) {
         self.account = account
         _collection = State(initialValue: collection)
     }

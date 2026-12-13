@@ -57,13 +57,17 @@ final class ItemCollection {
         }
     }
 
-    /// Stands in until item storage is built (#5). Only development builds can save.
-    static var live: ItemCollection {
+    /// Items saved on AWS. Until the collection is fetched from there too, it shows only
+    /// what's been saved since the app opened, and in development, made-up samples.
+    static func live(session: Session) -> ItemCollection {
+        let storage = ItemStorage.live(session: session)
         #if DEBUG
-        let store = StandInItems()
+        let store = StandInItems(storage: storage)
         return ItemCollection(fetchItems: store.fetch, saveItems: store.save)
         #else
-        ItemCollection(fetchItems: { [] }, saveItems: { _, _, _ in throw NotBuiltYet() })
+        return ItemCollection(fetchItems: { [] }) { batch, _, progress in
+            try await storage.save(batch, progress: progress)
+        }
         #endif
     }
 }

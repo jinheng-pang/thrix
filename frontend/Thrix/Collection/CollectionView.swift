@@ -220,7 +220,7 @@ private struct FailedCollection: View {
 #if DEBUG
 private struct LoadingError: Error {}
 
-#Preview("Items") { MainView(account: .preview) }
+#Preview("Items") { MainView(account: .preview, collection: .preview { SampleItems.all }) }
 #Preview("Loading") {
     MainView(
         account: .preview,
