@@ -237,7 +237,7 @@ private extension ItemCollection {
         fetchItems: @escaping @MainActor () async throws -> [SavedItem]
     ) -> ItemCollection {
         ItemCollection(
-            copy: SampleItems.copy(), fetchItems: fetchItems, saveItems: { _, _ in },
+            copy: SampleItems.copy(), fetchItems: fetchItems, saveItems: { _, _ in .now },
             downloadPhoto: { _ in throw LoadingError() }, isSignedIn: { true })
     }
 }

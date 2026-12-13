@@ -101,7 +101,7 @@ struct CollectionTests {
         #expect(collection.state == .loaded([]))
     }
 
-    @Test func anEmptyCollectionIsACopyToo() async {
+    @Test func anEmptyCollectionIsKeptTooIsACopyToo() async {
         await open().load()
         store.isOffline = true
 
@@ -134,6 +134,18 @@ struct CollectionTests {
         #expect(ids(collection) == new.items.map(\.id) + [old.id])
         guard case .loaded(let items) = collection.state else { return }
         #expect(items.prefix(2).map(\.notes) == ["Item 0", "Item 1"])
+    }
+
+    @Test func savedItemsTakeTheDateAWSGaveThem() async throws {
+        let old = saved(daysAgo: 1)
+        store.items = [old]
+        let collection = open()
+        await collection.load()
+
+        try await collection.save(try batch(1)) { _, _ in }
+
+        guard case .loaded(let items) = collection.state else { return }
+        #expect(items[0].loggedAt == old.loggedAt.addingTimeInterval(3600))
     }
 
     @Test func savedItemsAreThereOfflineNextTime() async throws {
@@ -235,6 +247,96 @@ struct CollectionTests {
         #expect(await collection.photo(of: item) == nil)
     }
 
+    // MARK: Signing out while it's in use
+
+    @Test func doesntKeepAListThatArrivesAfterSigningOut() async {
+        store.items = [saved(daysAgo: 1)]
+        store.beforeAnswering = { [store] in store.isSignedIn = false }
+        await open().load()
+        store.isSignedIn = true
+        store.isOffline = true
+
+        // The next person to sign in sees nothing of it.
+        let nextTime = open()
+        await nextTime.load()
+        #expect(nextTime.state == .failed)
+    }
+
+    @Test func doesntKeepItemsSavedAsSomeoneWhoSignedOut() async throws {
+        let collection = open()
+        store.isOffline = true
+        await collection.load()
+        store.isOffline = false
+        store.beforeAnswering = { [store] in store.isSignedIn = false }
+
+        try? await collection.save(try batch(1)) { _, _ in }
+        store.isSignedIn = true
+        store.isOffline = true
+
+        let nextTime = open()
+        await nextTime.load()
+        #expect(nextTime.state == .failed)
+    }
+
+    // MARK: Things happening at once
+
+    @Test func aSaveWhileFetchingIsntLost() async throws {
+        let old = saved(daysAgo: 1)
+        store.items = [old]
+        let collection = open()
+        await collection.load()
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+        let new = try batch(1)
+
+        try await collection.save(new) { _, _ in }
+        // The fetch answers with the list as it was before the save.
+        await store.answerFetches()
+        await loading.value
+
+        #expect(ids(collection) == new.items.map(\.id) + [old.id])
+    }
+
+    @Test func getsNewLinksAfterOpeningOffline() async throws {
+        let old = withPhoto(link: "https://s3.example.com/old")
+        store.items = [old]
+        await open().load()
+        // Next time the app opens, offline, last time's links have run out.
+        store.isOffline = true
+        let collection = open()
+        await collection.load()
+        let item = try #require(firstItem(collection))
+        store.isOffline = false
+        store.photos = [:]
+        let new = withPhoto(link: "https://s3.example.com/new")
+        store.items = [SavedItem(
+            id: old.id, batch: old.batch, loggedAt: old.loggedAt, position: 0,
+            mainPhoto: old.mainPhoto, smallPhoto: new.smallPhoto, extraPhotos: [], notes: "")]
+
+        #expect(await collection.photo(of: item) != nil)
+    }
+
+    @Test func offlineItDoesntKeepFetchingForNewLinks() async throws {
+        store.items = [withPhoto(link: "https://s3.example.com/a"), withPhoto(link: "https://s3.example.com/b")]
+        store.isOffline = true
+        let collection = open()
+        await collection.load()
+        await open().load()
+        store.isOffline = false
+        await open().load()
+        store.isOffline = true
+        let fresh = open()
+        await fresh.load()
+        guard case .loaded(let items) = fresh.state else { return }
+        let before = store.fetchCount
+
+        for item in items { _ = await fresh.photo(of: item) }
+        for item in items { _ = await fresh.photo(of: item) }
+
+        #expect(store.fetchCount == before + 1)
+    }
+
     @Test func getsNewLinksOnceTheOldOnesRunOut() async throws {
         let old = withPhoto(link: "https://s3.example.com/old")
         store.items = [old]
@@ -280,6 +382,12 @@ private final class Clock {
 private final class FakeItemStore {
     var isOffline = false
     var isSignedIn = true
+    /// Fetches wait until `answerFetches()`, answering with the items as they were when asked.
+    var holdsFetches = false
+    private var heldFetches: [CheckedContinuation<Void, Never>] = []
+    private(set) var fetchCount = 0
+    /// Runs once, while a fetch or a save is on its way.
+    var beforeAnswering: (() -> Void)?
     /// Small photos, by the links that download them.
     var photos: [URL: Data] = [:]
     /// Runs once, while a photo downloads.
@@ -289,9 +397,23 @@ private final class FakeItemStore {
     var items: [SavedItem] = []
 
     func fetch() async throws -> [SavedItem] {
+        fetchCount += 1
+        let answer = items
         if isSlow { try await Task.sleep(for: .seconds(999)) }
+        if holdsFetches { await withCheckedContinuation { heldFetches.append($0) } }
+        beforeAnswering?()
+        beforeAnswering = nil
         if isOffline { throw URLError(.notConnectedToInternet) }
-        return items
+        return answer
+    }
+
+    var isFetching: Bool { !heldFetches.isEmpty }
+
+    func answerFetches() async {
+        holdsFetches = false
+        for fetch in heldFetches { fetch.resume() }
+        heldFetches = []
+        for _ in 0..<20 { await Task.yield() }
     }
 
     func download(_ item: SavedItem) async throws -> Data {
@@ -305,7 +427,9 @@ private final class FakeItemStore {
     }
 
     /// Keeps the batch, as AWS would, logged an hour after the newest item.
-    func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
+    func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws -> Date {
+        beforeAnswering?()
+        beforeAnswering = nil
         if isOffline { throw URLError(.notConnectedToInternet) }
         let loggedAt = (items.map(\.loggedAt).max() ?? .now).addingTimeInterval(3600)
         items += batch.items.enumerated().map { position, item in
@@ -313,6 +437,7 @@ private final class FakeItemStore {
                 id: item.id, batch: batch.id, loggedAt: loggedAt, position: position,
                 mainPhoto: item.mainPhoto.id, smallPhoto: nil, extraPhotos: [], notes: item.notes)
         }
+        return loggedAt
     }
 }
 

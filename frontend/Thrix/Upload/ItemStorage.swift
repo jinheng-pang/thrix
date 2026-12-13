@@ -44,7 +44,9 @@ struct ItemStorage {
     /// Saves all the items or none. Only photos that haven't arrived yet are sent, so
     /// trying again after a failure carries on. `progress` hears how many of the batch's
     /// photos are in, out of how many. Throws `URLError` offline.
-    func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws {
+    /// Says when the batch was first saved, which stays the same on every try.
+    @discardableResult
+    func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws -> Date {
         let path = "/items/batches/\(batch.id.text)"
         let body = SaveBody(batch)
         let links = try await uploadLinks(path, body)
@@ -76,6 +78,12 @@ struct ItemStorage {
 
         let reply = try await backend.call("PUT", path, json: body)
         try check(reply, expecting: [200, 201])
+        struct Saved: Decodable {
+            struct Item: Decodable { let loggedAt: Date }
+            let items: [Item]
+        }
+        let saved = try SavedItem.decoder.decode(Saved.self, from: reply.data)
+        return saved.items.first?.loggedAt ?? .now
     }
 
     /// Every item in the account's collection, in no particular order.
@@ -158,7 +166,7 @@ struct SavedItem: Codable, Equatable, Sendable {
         decoder.dateDecodingStrategy = .custom { decoder in
             let text = try decoder.singleValueContainer().decode(String.self)
             let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-            guard let date = try? withFraction.parse(text) ?? Date.ISO8601FormatStyle().parse(text)
+            guard let date = (try? withFraction.parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
             else {
                 throw DecodingError.dataCorrupted(
                     .init(codingPath: decoder.codingPath, debugDescription: "Not a date: \(text)"))

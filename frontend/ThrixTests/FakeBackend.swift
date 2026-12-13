@@ -101,7 +101,8 @@ final class FakeBackend {
         loggedToday += items.count - (batches[batch]?.count ?? 0)
         batches[batch] = items
         if isNew { logged[batch] = now }
-        return (isNew ? 201 : 200, ["items": items])
+        let loggedAt = Self.javaScriptTime.string(from: logged[batch]!)
+        return (isNew ? 201 : 200, ["items": items.map { $0.merging(["loggedAt": loggedAt]) { $1 } }])
     }
 
     private nonisolated(unsafe) static let javaScriptTime = {

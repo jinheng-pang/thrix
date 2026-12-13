@@ -51,6 +51,8 @@ final class PhotoTile: UICollectionViewCell {
                 let image = await load(item)
                 guard let self, !Task.isCancelled, shown == item.id else { return }
                 photo.image = image
+                // Tries again the next time it's shown.
+                if image == nil { shown = nil }
             }
         }
         badge.isHidden = !item.isPrettifying
