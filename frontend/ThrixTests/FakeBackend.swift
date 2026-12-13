@@ -1,7 +1,8 @@
 import Foundation
 @testable import Thrix
 
-/// Stands in for Thrix's own backend, behind API Gateway's sign-in check.
+/// Stands in for Thrix's own backend, behind API Gateway's sign-in check. Its item routes
+/// answer as backend/src/items does, with photos going to `s3`.
 @MainActor
 final class FakeBackend {
     /// Access tokens API Gateway still accepts. Cognito hands out "access" at sign-in and
@@ -16,6 +17,28 @@ final class FakeBackend {
     /// Every request that got past the sign-in check.
     private(set) var answered: [URLRequest] = []
 
+    /// The most items an account can log in a day, and how many it has today.
+    var dailyCap = 100
+    var loggedToday = 0
+
+    /// Saved batches, by ID, each with its items in order.
+    private(set) var batches: [UUID: [[String: Any]]] = [:]
+
+    private let s3: FakeS3
+
+    init(s3: FakeS3) {
+        self.s3 = s3
+    }
+
+    /// Where a copy of a photo is kept in S3, as backend/src/items/photos.ts names it.
+    static func key(_ photo: UUID, _ copy: String) -> String {
+        key(photo.uuidString, copy)
+    }
+
+    private static func key(_ photo: String, _ copy: String) -> String {
+        "items/account-123/\(photo.lowercased())\(copy == "small" ? "-small" : "")"
+    }
+
     func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         beforeAnswering?()
         beforeAnswering = nil
@@ -23,18 +46,80 @@ final class FakeBackend {
         let token = request.value(forHTTPHeaderField: "Authorization")?
             .replacingOccurrences(of: "Bearer ", with: "")
         guard let token, acceptedTokens.contains(token) else {
-            return respond(to: request, 401, #"{"message":"Unauthorized"}"#)
+            return respond(to: request, 401, ["message": "Unauthorized"])
         }
         answered.append(request)
-        switch (request.httpMethod, request.url!.path) {
-        case ("GET", "/me"): return respond(to: request, 200, #"{"account":"account-123"}"#)
-        default: return respond(to: request, 404, #"{"message":"Not Found"}"#)
+        let path = request.url!.path.split(separator: "/").map(String.init)
+        let method = request.httpMethod ?? "GET"
+        let batch = path.count >= 3 && path[0] == "items" && path[1] == "batches"
+            ? UUID(uuidString: path[2]) : nil
+        if method == "GET", path == ["me"] {
+            return respond(to: request, 200, ["account": "account-123"])
         }
+        if method == "POST", let batch, path.count == 4, path[3] == "uploads" {
+            return respond(to: request, uploads(batch, items(in: request)))
+        }
+        if method == "PUT", let batch, path.count == 3 {
+            return respond(to: request, save(batch, items(in: request)))
+        }
+        return respond(to: request, 404, ["message": "Not Found"])
     }
 
-    private func respond(to request: URLRequest, _ status: Int, _ body: String) -> (Data, URLResponse) {
+    // MARK: Items
+
+    private func uploads(_ batch: UUID, _ items: [[String: Any]]) -> (Int, [String: Any]) {
+        if !fits(batch, items) { return (429, ["error": "Daily cap reached", "cap": dailyCap]) }
+        let links = missing(items).map { photo, copy in
+            [
+                "photo": photo, "copy": copy, "url": FakeS3.url.absoluteString,
+                "fields": [
+                    "key": Self.key(photo, copy), "Content-Type": "image/jpeg",
+                    "tagging": "<Tagging>unsaved</Tagging>", "Policy": "allowed",
+                ],
+            ]
+        }
+        return (200, ["uploads": links])
+    }
+
+    private func save(_ batch: UUID, _ items: [[String: Any]]) -> (Int, [String: Any]) {
+        let missing = missing(items)
+        if !missing.isEmpty {
+            return (409, ["error": "Some photos haven't arrived",
+                          "missing": missing.map { ["photo": $0, "copy": $1] }])
+        }
+        if !fits(batch, items) { return (429, ["error": "Daily cap reached", "cap": dailyCap]) }
+        let isNew = batches[batch] == nil
+        loggedToday += items.count - (batches[batch]?.count ?? 0)
+        batches[batch] = items
+        return (isNew ? 201 : 200, ["items": items])
+    }
+
+    private func fits(_ batch: UUID, _ items: [[String: Any]]) -> Bool {
+        loggedToday + items.count - (batches[batch]?.count ?? 0) <= dailyCap
+    }
+
+    /// The copies a batch needs that S3 doesn't have yet, in the order they were picked.
+    private func missing(_ items: [[String: Any]]) -> [(String, String)] {
+        items.flatMap { item -> [(String, String)] in
+            let main = item["mainPhoto"] as? String ?? ""
+            let extras = item["extraPhotos"] as? [String] ?? []
+            return [(main, "full"), (main, "small")] + extras.map { ($0, "full") }
+        }
+        .filter { photo, copy in !s3.files.keys.contains(Self.key(photo, copy)) }
+    }
+
+    private func items(in request: URLRequest) -> [[String: Any]] {
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        return (body as? [String: Any])?["items"] as? [[String: Any]] ?? []
+    }
+
+    private func respond(to request: URLRequest, _ reply: (Int, [String: Any])) -> (Data, URLResponse) {
+        respond(to: request, reply.0, reply.1)
+    }
+
+    private func respond(to request: URLRequest, _ status: Int, _ body: [String: Any]) -> (Data, URLResponse) {
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        return (Data(body.utf8), response)
+        return (try! JSONSerialization.data(withJSONObject: body), response)
     }
 }

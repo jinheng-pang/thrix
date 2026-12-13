@@ -1,0 +1,118 @@
+import Foundation
+import Testing
+import UniformTypeIdentifiers
+@testable import Thrix
+
+@MainActor
+struct ItemStorageTests {
+    let phone: FakePhone
+    let session: Session
+    let storage: ItemStorage
+
+    init() async throws {
+        phone = try FakePhone()
+        session = try await phone.launchAppSignedIn()
+        storage = phone.itemStorage(for: session)
+    }
+
+    /// Two items: a coat with notes and an extra photo, then a scarf.
+    private func coatAndScarf() throws -> BatchToSave {
+        let photo = { BatchToSave.Photo(id: UUID(), file: try TestPhotos.file(width: 3000, height: 4000)) }
+        return BatchToSave(id: UUID(), items: [
+            .init(id: UUID(), mainPhoto: try photo(), extraPhotos: [try photo()], notes: "Wool, $12"),
+            .init(id: UUID(), mainPhoto: try photo(), extraPhotos: [], notes: ""),
+        ])
+    }
+
+    @Test func savesEveryItemInOrder() async throws {
+        let batch = try coatAndScarf()
+
+        try await storage.save(batch) { _, _ in }
+
+        let saved = try #require(phone.api.batches[batch.id])
+        #expect(saved.map { UUID(uuidString: $0["id"] as? String ?? "") } == batch.items.map(\.id))
+        #expect(saved.map { $0["notes"] as? String } == ["Wool, $12", ""])
+    }
+
+    @Test func sendsEachPhotoWithASmallCopyOfEachMainPhoto() async throws {
+        let batch = try coatAndScarf()
+        let coat = batch.items[0]
+
+        try await storage.save(batch) { _, _ in }
+
+        // Straight to S3, which never sees the sign-in token.
+        let full = try #require(phone.s3.files[FakeBackend.key(coat.mainPhoto.id, "full")])
+        let small = try #require(phone.s3.files[FakeBackend.key(coat.mainPhoto.id, "small")])
+        #expect(TestPhotos.Inside(full).type == UTType.jpeg.identifier)
+        #expect(TestPhotos.Inside(full).height == 3000)
+        #expect(TestPhotos.Inside(small).width == 1200)
+        #expect(phone.s3.has(coat.extraPhotos[0].id, "full"))
+        #expect(!phone.s3.has(coat.extraPhotos[0].id, "small"))
+        #expect(phone.s3.files.count == 5)
+    }
+
+    @Test func countsThePhotosAsTheyArrive() async throws {
+        var counts: [String] = []
+
+        try await storage.save(try coatAndScarf()) { done, total in counts.append("\(done) of \(total)") }
+
+        #expect(counts == ["0 of 3", "1 of 3", "2 of 3", "3 of 3"])
+    }
+
+    @Test func tryingAgainOnlySendsWhatsMissing() async throws {
+        let batch = try coatAndScarf()
+        let scarf = batch.items[1].mainPhoto.id
+        phone.s3.failingKeys = [FakeBackend.key(scarf, "full")]
+        await #expect(throws: URLError.self) { try await storage.save(batch) { _, _ in } }
+        phone.s3.failingKeys = []
+        // Photos sent at the same time as the scarf may or may not have arrived.
+        let arrived = Set(phone.s3.files.keys)
+        let photos = batch.items.flatMap { [$0.mainPhoto.id] + $0.extraPhotos.map(\.id) }
+        let needed = batch.items.flatMap { item in
+            [FakeBackend.key(item.mainPhoto.id, "full"), FakeBackend.key(item.mainPhoto.id, "small")]
+                + item.extraPhotos.map { FakeBackend.key($0.id, "full") }
+        }
+        let whole = photos.count { photo in
+            needed.filter { $0.contains(photo.uuidString.lowercased()) }.allSatisfy(arrived.contains)
+        }
+        let before = phone.s3.arrivals.count
+        var counts: [String] = []
+
+        try await storage.save(batch) { done, total in counts.append("\(done) of \(total)") }
+
+        #expect(Set(phone.s3.arrivals.dropFirst(before)) == Set(needed).subtracting(arrived))
+        #expect(phone.s3.arrivals.dropFirst(before).contains(FakeBackend.key(scarf, "full")))
+        #expect(counts.first == "\(whole) of 3")
+        #expect(phone.api.batches[batch.id]?.count == 2)
+    }
+
+    @Test func stopsEveryUploadBeforeGivingUp() async throws {
+        let batch = try coatAndScarf()
+        phone.s3.uploadTime = .milliseconds(300)
+        phone.s3.failingKeys = [FakeBackend.key(batch.items[1].mainPhoto.id, "full")]
+
+        await #expect(throws: URLError.self) { try await storage.save(batch) { _, _ in } }
+
+        // A late one would land on top of the next try's photos, with the unsaved tag.
+        #expect(phone.s3.inFlight == 0)
+        let arrived = phone.s3.files.count
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(phone.s3.files.count == arrived)
+    }
+
+    @Test func checksTheDailyCapBeforeSendingAnyPhotos() async throws {
+        phone.api.loggedToday = 99
+
+        await #expect(throws: SaveProblem.dailyCap(100)) {
+            try await storage.save(try coatAndScarf()) { _, _ in }
+        }
+        #expect(phone.s3.posts.isEmpty)
+    }
+
+    @Test func saysWhenItsOffline() async throws {
+        phone.s3.offline = true
+
+        await #expect(throws: URLError.self) { try await storage.save(try coatAndScarf()) { _, _ in } }
+        #expect(phone.api.batches.isEmpty)
+    }
+}

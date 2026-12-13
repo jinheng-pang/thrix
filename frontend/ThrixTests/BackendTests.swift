@@ -19,6 +19,17 @@ struct BackendTests {
         #expect(String(decoding: data, as: UTF8.self) == #"{"account":"account-123"}"#)
     }
 
+    @Test func sendsJSONAgainWithTheNewToken() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = ["newer-access"]
+
+        _ = try await phone.backend(for: session).call("GET", "/me", json: ["notes": "Blue wool"])
+
+        let sent = try #require(phone.api.answered.last)
+        #expect(sent.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(try JSONDecoder().decode([String: String].self, from: sent.httpBody ?? Data()) == ["notes": "Blue wool"])
+    }
+
     @Test func getsANewTokenOnceTheOldOneRunsOut() async throws {
         let session = try await phone.launchAppSignedIn()
         phone.api.acceptedTokens = ["newer-access"]

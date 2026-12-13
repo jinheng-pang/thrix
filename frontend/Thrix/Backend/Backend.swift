@@ -19,11 +19,24 @@ struct Backend {
     /// Sends one request, and gives back whatever the backend answers. If the access
     /// token has run out, it gets a new one and tries once more. Throws `URLError` offline.
     func call(_ method: String, _ path: String) async throws -> Reply {
+        try await call(method, path, body: nil)
+    }
+
+    /// The same, sending `json` as the request's body.
+    func call(_ method: String, _ path: String, json: some Encodable) async throws -> Reply {
+        try await call(method, path, body: try JSONEncoder().encode(json))
+    }
+
+    private func call(_ method: String, _ path: String, body: Data?) async throws -> Reply {
         guard let account = session.account, let token = session.accessToken else {
             throw Failure.signedOut
         }
         var request = URLRequest(url: url.appending(path: path), timeoutInterval: 20)
         request.httpMethod = method
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         let reply = try await send(request, as: account, with: token)
         // API Gateway's sign-in check says 401 once an access token is over an hour old.

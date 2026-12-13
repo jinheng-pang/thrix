@@ -2,7 +2,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// A copy of a photo that's uploaded, named as the backend names them (its `Copy`).
-enum PhotoCopy {
+enum PhotoCopy: String, Decodable, Sendable {
     /// The whole photo, kept for every photo.
     case full
     /// For the collection's grid, made only of main photos.
