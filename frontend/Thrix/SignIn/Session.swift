@@ -34,7 +34,8 @@ final class Session {
         let session: String?
     }
 
-    /// `folders` are where the app saves things, all wiped on sign out.
+    /// `folders` are where the app saves things, all wiped on sign out or when the
+    /// session runs out.
     init(
         cognito: Cognito, keychain: any SessionKeychain, settings: UserDefaults, folders: [URL]
     ) {
@@ -95,7 +96,6 @@ final class Session {
     func signOut() -> Task<Void, Never>? {
         guard let ending = saved else { return nil }
         forget()
-        for folder in folders { Self.empty(folder) }
         return Task { [cognito] in try? await cognito.revoke(ending.tokens) }
     }
 
@@ -112,10 +112,13 @@ final class Session {
         keychain.save(session)
     }
 
+    /// Signs out on this phone, and wipes everything saved for the account, so the next
+    /// person to sign in can't see it.
     private func forget() {
         saved = nil
         codeSent = nil
         keychain.clear()
+        for folder in folders { Self.empty(folder) }
     }
 
     private static func empty(_ folder: URL) {
