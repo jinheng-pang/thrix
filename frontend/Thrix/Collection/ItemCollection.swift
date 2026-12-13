@@ -6,6 +6,8 @@ struct Item: Identifiable, Hashable {
     let id: UUID
     let batch: UUID
     let mainPhoto: UUID
+    /// In the order they were added.
+    var extraPhotos: [UUID] = []
     var notes = ""
     /// When its batch was first saved.
     let loggedAt: Date
@@ -17,8 +19,9 @@ struct Item: Identifiable, Hashable {
 extension Item {
     init(_ saved: SavedItem) {
         self.init(
-            id: saved.id, batch: saved.batch, mainPhoto: saved.mainPhoto, notes: saved.notes,
-            loggedAt: saved.loggedAt, position: saved.position)
+            id: saved.id, batch: saved.batch, mainPhoto: saved.mainPhoto,
+            extraPhotos: saved.extraPhotos, notes: saved.notes, loggedAt: saved.loggedAt,
+            position: saved.position)
     }
 }
 
@@ -47,27 +50,42 @@ final class ItemCollection {
     /// Items saved from this phone that AWS hasn't listed yet, so a fetch that started
     /// before they were saved doesn't hide them.
     @ObservationIgnored private var savedHere: [SavedItem] = []
+    /// Links to each item's photos full size, by item, and when they came from AWS.
+    @ObservationIgnored private var fullSizeLinks: [UUID: (links: [UUID: URL], fetchedAt: Date)] = [:]
+    /// Items being checked on AWS, so each is only fetched once at a time.
+    @ObservationIgnored private var refreshing: [UUID: Task<Refreshed, Never>] = [:]
+    /// Photos being downloaded full size, so each is only downloaded once at a time.
+    @ObservationIgnored private var downloadingFull: [UUID: Task<UIImage?, Never>] = [:]
 
     private let copy: PhoneCopy
+    private let fullPhotos: FullPhotos
     private let fetchItems: @MainActor () async throws -> [SavedItem]
+    private let fetchItem: @MainActor (UUID) async throws -> FetchedItem?
     private let saveItems: SendBatch
     private let downloadPhoto: @MainActor (SavedItem) async throws -> Data
+    private let downloadFullPhoto: @MainActor (URL) async throws -> Data
     /// Whether the account this collection belongs to is still signed in.
     private let isSignedIn: @MainActor () -> Bool
     private let now: @MainActor () -> Date
 
     init(
         copy: PhoneCopy,
+        fullPhotos: FullPhotos,
         fetchItems: @escaping @MainActor () async throws -> [SavedItem],
+        fetchItem: @escaping @MainActor (UUID) async throws -> FetchedItem?,
         saveItems: @escaping SendBatch,
         downloadPhoto: @escaping @MainActor (SavedItem) async throws -> Data,
+        downloadFullPhoto: @escaping @MainActor (URL) async throws -> Data,
         isSignedIn: @escaping @MainActor () -> Bool,
         now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.copy = copy
+        self.fullPhotos = fullPhotos
         self.fetchItems = fetchItems
+        self.fetchItem = fetchItem
         self.saveItems = saveItems
         self.downloadPhoto = downloadPhoto
+        self.downloadFullPhoto = downloadFullPhoto
         self.isSignedIn = isSignedIn
         self.now = now
     }
@@ -160,6 +178,85 @@ final class ItemCollection {
         return await copy.photo(item.mainPhoto)
     }
 
+    // MARK: One item
+
+    /// What checking an item on AWS found.
+    enum Refreshed: Equatable {
+        /// The collection has it as AWS does now.
+        case current
+        /// It was deleted on another phone, and is gone from the collection too.
+        case deleted
+        /// AWS couldn't be reached, so it's left as it was.
+        case unreachable
+    }
+
+    /// The item as the collection has it now. Nil once it's gone.
+    func item(_ id: UUID) -> Item? {
+        if case .loaded(let items) = state { items.first { $0.id == id } } else { nil }
+    }
+
+    /// Checks AWS for the item, so changes made on another phone show, and one deleted there
+    /// goes. Also gets new links to its photos full size. If it's already checking, waits
+    /// for that.
+    @discardableResult
+    func refresh(_ item: Item) async -> Refreshed {
+        if let underway = refreshing[item.id] { return await underway.value }
+        let checking = Task { await fetchOne(item.id) }
+        refreshing[item.id] = checking
+        defer { refreshing[item.id] = nil }
+        return await checking.value
+    }
+
+    private func fetchOne(_ id: UUID) async -> Refreshed {
+        let asked = now()
+        let fetched: FetchedItem?
+        do { fetched = try await fetchItem(id) } catch { return .unreachable }
+        // The copy was wiped meanwhile, and must stay that way.
+        guard isSignedIn() else { return .unreachable }
+
+        guard let fetched else {
+            savedHere.removeAll { $0.id == id }
+            fullSizeLinks[id] = nil
+            if let saved { take(saved.filter { $0.id != id }) }
+            return .deleted
+        }
+        fullSizeLinks[id] = (fetched.fullSize, asked)
+        if let saved, saved.contains(where: { $0.id == id && $0 != fetched.item }) {
+            take(saved.map { $0.id == id ? fetched.item : $0 })
+        }
+        return .current
+    }
+
+    /// One of an item's photos full size. It's kept where iOS can clear it, so opening the
+    /// item again is quick. Nil if it can't be downloaded right now.
+    func fullPhoto(_ photo: UUID, of item: Item) async -> UIImage? {
+        if let kept = await fullPhotos.photo(photo) { return kept }
+        if let underway = downloadingFull[photo] { return await underway.value }
+        let download = Task { await downloadFull(photo, of: item) }
+        downloadingFull[photo] = download
+        defer { downloadingFull[photo] = nil }
+        return await download.value
+    }
+
+    private func downloadFull(_ photo: UUID, of item: Item) async -> UIImage? {
+        // Links last an hour.
+        let isOld = fullSizeLinks[item.id].map { now().timeIntervalSince($0.fetchedAt) > 55 * 60 } ?? true
+        if isOld { await refresh(item) }
+        guard let link = fullSizeLinks[item.id]?.links[photo],
+            let jpeg = try? await downloadFullPhoto(link),
+            // Someone else's photo must never be kept for the next person.
+            isSignedIn()
+        else { return nil }
+        fullPhotos.keep(jpeg, of: photo)
+        return await fullPhotos.photo(photo)
+    }
+
+    /// Shows these items and keeps them on the phone.
+    private func take(_ items: [SavedItem]) {
+        copy.keep(items)
+        show(items)
+    }
+
     private func show(_ items: [SavedItem]) {
         saved = items
         let newestFirst = items.sorted {
@@ -195,8 +292,9 @@ final class ItemCollection {
         #endif
         let account = session.account
         return ItemCollection(
-            copy: .live, fetchItems: storage.items, saveItems: save,
-            downloadPhoto: storage.smallPhoto, isSignedIn: { session.account == account })
+            copy: .live, fullPhotos: .live, fetchItems: storage.items, fetchItem: storage.item,
+            saveItems: save, downloadPhoto: storage.smallPhoto,
+            downloadFullPhoto: storage.fullPhoto, isSignedIn: { session.account == account })
     }
 }
 

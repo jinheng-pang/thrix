@@ -10,6 +10,8 @@ final class FakeBackend {
     var acceptedTokens: Set<String> = ["access", "newer-access"]
 
     var offline = false
+    /// Whether GET /items/{id} has been deployed.
+    var hasItemRoute = true
 
     /// Runs once, while the app waits for its next answer.
     var beforeAnswering: (() -> Void)?
@@ -65,6 +67,9 @@ final class FakeBackend {
         if method == "GET", path == ["items"] {
             return respond(to: request, list(after: request.url!.query()))
         }
+        if method == "GET", path.count == 2, path[0] == "items", hasItemRoute {
+            return respond(to: request, item(path[1]))
+        }
         if method == "POST", let batch, path.count == 4, path[3] == "uploads" {
             return respond(to: request, uploads(batch, items(in: request)))
         }
@@ -114,17 +119,7 @@ final class FakeBackend {
     /// One page of the collection, in no particular order: here, the newest last.
     private func list(after query: String?) -> (Int, [String: Any]) {
         let all = batches.sorted { logged[$0.key]! < logged[$1.key]! }.flatMap { batch, items in
-            items.enumerated().map { position, item -> [String: Any] in
-                let main = item["mainPhoto"] as? String ?? ""
-                return [
-                    "id": item["id"] ?? "", "batch": batch.uuidString.lowercased(),
-                    // As JavaScript writes it, such as "2026-12-13T10:00:00.000Z".
-                    "loggedAt": Self.javaScriptTime.string(from: logged[batch]!),
-                    "position": position, "extraPhotos": item["extraPhotos"] ?? [],
-                    "notes": item["notes"] ?? "",
-                    "mainPhoto": ["id": main, "small": FakeS3.url.appending(path: Self.key(main, "small")).absoluteString],
-                ]
-            }
+            items.indices.map { listed(batch, $0) }
         }
         let marker = query.flatMap { URLComponents(string: "?\($0)")?.queryItems?.first { $0.name == "after" } }
         let start = marker?.value.flatMap(Int.init) ?? 0
@@ -132,6 +127,37 @@ final class FakeBackend {
         var reply: [String: Any] = ["items": page]
         if start + page.count < all.count { reply["next"] = String(start + page.count) }
         return (200, reply)
+    }
+
+    /// One item as the collection lists it.
+    private func listed(_ batch: UUID, _ position: Int) -> [String: Any] {
+        let item = batches[batch]![position]
+        let main = item["mainPhoto"] as? String ?? ""
+        return [
+            "id": item["id"] ?? "", "batch": batch.uuidString.lowercased(),
+            // As JavaScript writes it, such as "2026-12-13T10:00:00.000Z".
+            "loggedAt": Self.javaScriptTime.string(from: logged[batch]!),
+            "position": position, "extraPhotos": item["extraPhotos"] ?? [],
+            "notes": item["notes"] ?? "",
+            "mainPhoto": ["id": main, "small": Self.link(main, "small")],
+        ]
+    }
+
+    /// One item, as listed, with a link to each of its photos full size.
+    private func item(_ id: String) -> (Int, [String: Any]) {
+        for (batch, items) in batches {
+            guard let position = items.firstIndex(where: { $0["id"] as? String == id.lowercased() })
+            else { continue }
+            let item = items[position]
+            let photos = [item["mainPhoto"] as? String ?? ""] + (item["extraPhotos"] as? [String] ?? [])
+            let fullSize = Dictionary(uniqueKeysWithValues: photos.map { ($0, Self.link($0, "full")) })
+            return (200, listed(batch, position).merging(["fullSize": fullSize]) { $1 })
+        }
+        return (404, ["error": "Not found"])
+    }
+
+    private static func link(_ photo: String, _ copy: String) -> String {
+        FakeS3.url.appending(path: key(photo, copy)).absoluteString
     }
 
     private func fits(_ batch: UUID, _ items: [[String: Any]]) -> Bool {

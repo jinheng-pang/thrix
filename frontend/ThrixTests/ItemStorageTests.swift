@@ -170,4 +170,44 @@ struct ItemStorageTests {
 
         await #expect(throws: URLError.self) { try await storage.smallPhoto(of: coat) }
     }
+
+    // MARK: One item
+
+    @Test func fetchesOneItemWithLinksToItsFullSizePhotos() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let coat = batch.items[0]
+        let back = coat.extraPhotos[0].id
+
+        let fetched = try #require(try await storage.item(coat.id))
+
+        #expect(fetched.item.id == coat.id)
+        #expect(fetched.item.notes == "Wool, $12")
+        #expect(fetched.item.extraPhotos == [back])
+        #expect(Set(fetched.fullSize.keys) == [coat.mainPhoto.id, back])
+        let photo = try await storage.fullPhoto(at: try #require(fetched.fullSize[back]))
+        #expect(photo == phone.s3.files[FakeBackend.key(back, "full")])
+    }
+
+    @Test func anItemThatIsntThereIsNothing() async throws {
+        try await storage.save(try coatAndScarf()) { _, _ in }
+
+        #expect(try await storage.item(UUID()) == nil)
+    }
+
+    @Test func aBackendWithoutTheRouteDoesntMeanItWasDeleted() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        phone.api.hasItemRoute = false
+
+        await #expect(throws: ItemStorage.Refusal.status(404)) { try await storage.item(batch.items[0].id) }
+    }
+
+    @Test func saysWhenAnItemCantBeFetched() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        phone.api.offline = true
+
+        await #expect(throws: URLError.self) { try await storage.item(batch.items[0].id) }
+    }
 }

@@ -6,6 +6,7 @@ import UIKit
 struct PhotoViewer: View {
     let photos: ItemPagePhotos
     @Binding var index: Int
+    let onTryAgain: (UUID) -> Void
 
     @Environment(\.dismiss) private var dismiss
     /// How far it has been pulled down, to close it.
@@ -19,13 +20,23 @@ struct PhotoViewer: View {
 
             TabView(selection: $index) {
                 ForEach(photos.all) { photo in
-                    ZoomablePhoto(image: photo.image) { pulled = max(0, $0) } onLetGo: { distance, speed in
-                        if distance > 120 || speed > 900 {
-                            dismiss()
-                        } else {
-                            withAnimation(.snappy) { pulled = 0 }
+                    Group {
+                        switch photo.showing {
+                        case .photo(let image):
+                            ZoomablePhoto(image: image) { pulled = max(0, $0) } onLetGo: { distance, speed in
+                                if distance > 120 || speed > 900 {
+                                    dismiss()
+                                } else {
+                                    withAnimation(.snappy) { pulled = 0 }
+                                }
+                            }
+                        case .loading:
+                            ProgressView().tint(.white)
+                        case .failed:
+                            CouldntLoad(color: .white) { onTryAgain(photo.photo) }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
                     .tag(photo.id)
                 }
@@ -33,7 +44,7 @@ struct PhotoViewer: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
             .offset(y: pulled)
-            .photoSwitching(photos, index: $index)
+            .photoSwitching(photos, index: $index, onTryAgain: onTryAgain)
             // VoiceOver's two-finger scrub closes it, as well as ✕.
             .accessibilityAction(.escape) { dismiss() }
 
@@ -108,7 +119,13 @@ private final class ZoomingView: UIScrollView, UIScrollViewDelegate, UIGestureRe
 
     func show(_ image: UIImage) {
         guard photo.image !== image else { return }
+        let before = photo.image?.size
         photo.image = image
+        // The full-size photo arriving for the small copy that's showing sharpens it where
+        // it is, zoomed or not.
+        if let before, abs(before.width / before.height - image.size.width / image.size.height) < 0.01 {
+            return
+        }
         fittedTo = .zero
         setNeedsLayout()
     }

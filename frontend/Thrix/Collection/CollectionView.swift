@@ -232,13 +232,17 @@ private struct LoadingError: Error {}
 #Preview("Empty") { MainView(account: .preview, collection: .preview { [] }) }
 #Preview("Failed") { MainView(account: .preview, collection: .preview { throw LoadingError() }) }
 
-private extension ItemCollection {
+extension ItemCollection {
+    /// The sample items, with their small photos on the phone. Nothing can be downloaded.
     static func preview(
         fetchItems: @escaping @MainActor () async throws -> [SavedItem]
     ) -> ItemCollection {
         ItemCollection(
-            copy: SampleItems.copy(), fetchItems: fetchItems, saveItems: { _, _ in .now },
-            downloadPhoto: { _ in throw LoadingError() }, isSignedIn: { true })
+            copy: SampleItems.copy(),
+            fullPhotos: FullPhotos(folder: .temporaryDirectory.appending(path: "FullPhotos-\(UUID())")),
+            fetchItems: fetchItems, fetchItem: { _ in throw LoadingError() }, saveItems: { _, _ in .now },
+            downloadPhoto: { _ in throw LoadingError() }, downloadFullPhoto: { _ in throw LoadingError() },
+            isSignedIn: { true })
     }
 }
 
