@@ -1,3 +1,18 @@
+import { json, type SignedInEvent } from "../http";
+
+export interface Settings {
+  /** The most items one account can log in a UTC day. */
+  dailyCap: number;
+}
+
+/** A request about one batch, which the app names in the path. */
+export type BatchEvent = SignedInEvent & { pathParameters: { batch: string }; body?: string };
+
+/** The reply when a batch would take an account over its daily cap. */
+export function capReached(settings: Settings) {
+  return json(429, { error: "Daily cap reached", cap: settings.dailyCap });
+}
+
 /** One item in a batch, as the app sends it. The app makes all the IDs. */
 export interface NewItem {
   id: string;
@@ -7,7 +22,7 @@ export interface NewItem {
 }
 
 /** The app checks these too. */
-export const LIMITS = { items: 10, extraPhotos: 5, notes: 1000 };
+const LIMITS = { items: 10, extraPhotos: 5, notes: 1000 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -22,7 +37,9 @@ export function readBatch(batch: string, body: string | undefined): NewItem[] | 
   }
   if (!Array.isArray(items) || items.length === 0) return { problem: "There are no items" };
   if (items.length > LIMITS.items) return { problem: `There are more than ${LIMITS.items} items` };
-  if (!items.every(isItem)) return { problem: "An item isn't right" };
+  if (!items.every(isItem)) {
+    return { problem: "Each item needs an ID, a main photo, a list of extra photos and notes" };
+  }
 
   for (const item of items) {
     if (item.extraPhotos.length > LIMITS.extraPhotos) {

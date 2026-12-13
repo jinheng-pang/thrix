@@ -330,7 +330,7 @@ describe("The daily cap", () => {
   });
 });
 
-describe("The collection", () => {
+describe("Listing the collection", () => {
   test("only has the account's own items", async () => {
     const endpoint = await itemsEndpoint();
     await endpoint.log(newBatch(2), "mia");

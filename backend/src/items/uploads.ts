@@ -1,15 +1,8 @@
-import { accountId, json, type SignedInEvent } from "../http";
+import { accountId, json } from "../http";
 import * as aws from "./aws";
-import { readBatch } from "./batch";
+import { type BatchEvent, capReached, readBatch, type Settings } from "./batch";
 import type { Items } from "./items";
 import { copiesOf, type ItemPhotos } from "./photos";
-
-export interface Settings {
-  /** The most items one account can log in a UTC day. */
-  dailyCap: number;
-}
-
-export type BatchEvent = SignedInEvent & { pathParameters: { batch: string }; body?: string };
 
 /** POST /items/batches/{batch}/uploads */
 export function uploadsHandler(items: Items, photos: ItemPhotos, settings: Settings) {
@@ -20,7 +13,7 @@ export function uploadsHandler(items: Items, photos: ItemPhotos, settings: Setti
 
     const before = await items.batch(account, event.pathParameters.batch);
     if (!(await items.fits(account, batch.length, before, settings.dailyCap))) {
-      return json(429, { error: "Daily cap reached", cap: settings.dailyCap });
+      return capReached(settings);
     }
 
     const copies = await photos.missing(account, copiesOf(batch));

@@ -42,6 +42,7 @@ export class Items {
     private readonly table: string,
   ) {}
 
+  /** The batch as it was last saved, if it has been. */
   async batch(account: string, id: string): Promise<SavedBatch | undefined> {
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.table, Key: { account, sk: `batch#${id}` }, ConsistentRead: true }),
@@ -51,7 +52,7 @@ export class Items {
 
   /** Whether saving `count` items in place of `before` stays within the daily cap. */
   async fits(account: string, count: number, before: SavedBatch | undefined, cap: number) {
-    const added = count - (before?.items.length ?? 0);
+    const added = addedBy(count, before);
     if (added <= 0) return true;
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.table, Key: { account, sk: dayKey(before) } }),
@@ -78,8 +79,9 @@ export class Items {
     const removed = (before?.items ?? []).filter(({ id }) => !kept.has(id));
 
     // Only what it adds counts, so trying again doesn't count twice.
-    const added = items.length - (before?.items.length ?? 0);
+    const added = addedBy(items.length, before);
     if (added > cap) return { refused: "cap" };
+    // The batch is written first and the day's count second, so refusals can say which.
     const writes: Writes = [
       {
         Put: {
@@ -122,9 +124,10 @@ export class Items {
       })),
     ];
     const refused = await writeTogether(this.db, writes);
-    if (refused[0]) return { refused: "changed" };
-    if (refused.slice(2).some(Boolean)) return { refused: "taken" };
-    if (refused[1]) return { refused: "cap" };
+    const [batchChanged, overCap, ...itemsTaken] = refused;
+    if (batchChanged) return { refused: "changed" };
+    if (itemsTaken.some(Boolean)) return { refused: "taken" };
+    if (overCap) return { refused: "cap" };
     return { saved };
   }
 
@@ -150,6 +153,11 @@ export class Items {
       next: LastEvaluatedKey && Buffer.from(LastEvaluatedKey.sk).toString("base64url"),
     };
   }
+}
+
+/** How many more items saving `count` in place of `before` makes. */
+function addedBy(count: number, before: SavedBatch | undefined): number {
+  return count - (before?.items.length ?? 0);
 }
 
 /** The count a batch comes out of: the day it was first saved, such as "day#2026-12-13". */

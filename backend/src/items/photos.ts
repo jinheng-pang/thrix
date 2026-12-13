@@ -19,7 +19,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const UNSAVED = { Key: "unsaved", Value: "yes" };
 
 /** Each main photo is kept full size, and as a small copy for the collection's grid. */
-export type Copy = "full" | "small";
+type Copy = "full" | "small";
 
 export interface PhotoCopy {
   photo: string;

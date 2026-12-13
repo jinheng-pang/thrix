@@ -74,10 +74,7 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
 
     /** The app asks to save a batch. */
     async save(batch: TestBatch, account = "mia") {
-      return endpoint.saveWithBody(batch.id, JSON.stringify({ items: batch.items }), account);
-    },
-    async saveWithBody(batch: string, body: string, account = "mia") {
-      return reply(await save(request(account, batch, body)));
+      return reply(await save(request(account, batch.id, JSON.stringify({ items: batch.items }))));
     },
 
     /** Everything Save does: asks for links, sends the photos, then saves. */
