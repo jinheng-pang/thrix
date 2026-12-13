@@ -45,7 +45,9 @@ enum SaveFailure: Equatable {
 
     init(_ error: Error) {
         switch error {
-        case SaveProblem.dailyCap(let cap): self = .dailyCap(cap)
+        case ItemStorage.Refusal.dailyCap(let cap): self = .dailyCap(cap)
+        // Stopped because iOS gave no more time after they left the app.
+        case let error as URLError where error.code == .cancelled: self = .down
         case is URLError: self = .offline
         default: self = .down
         }

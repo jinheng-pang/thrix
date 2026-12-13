@@ -32,8 +32,8 @@ final class StandIns {
 
     /// Counts the photos up slowly, as if they were being sent.
     fileprivate func pretendToSave(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws {
-        if save == .overDailyCap { throw SaveProblem.dailyCap(100) }
-        let total = batch.items.reduce(0) { $0 + 1 + $1.extraPhotos.count }
+        if save == .overDailyCap { throw ItemStorage.Refusal.dailyCap(100) }
+        let total = batch.photos.count
         for done in 0...total {
             progress(done, total)
             try await Task.sleep(for: .milliseconds(400))
@@ -43,7 +43,7 @@ final class StandIns {
         case .works: return
         case .fails: throw NotBuiltYet()
         case .isOffline: throw URLError(.notConnectedToInternet)
-        case .overDailyCap: throw SaveProblem.dailyCap(100)
+        case .overDailyCap: throw ItemStorage.Refusal.dailyCap(100)
         }
     }
 }

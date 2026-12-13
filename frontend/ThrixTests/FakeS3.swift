@@ -35,8 +35,10 @@ final class FakeS3 {
 
         guard request.url == Self.url, request.httpMethod == "POST",
             request.value(forHTTPHeaderField: "Authorization") == nil,
+            // S3 turns down a form missing any field the backend signed.
             let key = form.fields["key"], form.fields["Policy"] == "allowed",
-            form.fields["Content-Type"] == "image/jpeg", let file = form.file
+            form.fields["Content-Type"] == "image/jpeg",
+            form.fields["tagging"] == "<Tagging>unsaved</Tagging>", let file = form.file
         else { return respond(to: request, 403) }
         files[key] = file
         arrivals.append(key)

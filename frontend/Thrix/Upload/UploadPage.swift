@@ -116,7 +116,7 @@ struct UploadPage: View {
             Button(step.label, action: batch.checkAgain)
                 .buttonStyle(PlainPillButtonStyle(font: .button, height: 56))
         case .saving, .checking, .saveAgain, .save:
-            Button(action: save) { BusyLabel(step.label, isBusy: step.isSaving) }
+            Button(action: save) { BusyLabel(step.label, isBusy: step.isSaving, keepsWords: true) }
                 .buttonStyle(MainButtonStyle(height: 56))
                 .disabled(step == .checking)
         }

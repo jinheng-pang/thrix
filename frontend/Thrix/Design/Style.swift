@@ -65,18 +65,26 @@ struct MainButtonStyle: ButtonStyle {
     }
 }
 
-/// A button's words, or a spinner while it works.
+/// A button's words, or a spinner while it works. With `keepsWords`, the words stay
+/// beside the spinner, for a button that says how far it's got.
 struct BusyLabel: View {
     let text: String
     let isBusy: Bool
+    var keepsWords = false
 
-    init(_ text: String, isBusy: Bool) {
+    init(_ text: String, isBusy: Bool, keepsWords: Bool = false) {
         self.text = text
         self.isBusy = isBusy
+        self.keepsWords = keepsWords
     }
 
     var body: some View {
-        if isBusy {
+        if isBusy, keepsWords {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text(text)
+            }
+        } else if isBusy {
             ProgressView().accessibilityLabel(text)
         } else {
             Text(text)

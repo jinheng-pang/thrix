@@ -18,14 +18,9 @@ struct BatchToSave: Sendable {
     let id: UUID
     /// In the order they were picked.
     let items: [Item]
-}
 
-/// Why a batch wasn't saved, when it's not that the backend couldn't be reached.
-enum SaveProblem: Error, Equatable {
-    /// It would take the account past this many items today.
-    case dailyCap(Int)
-    /// The backend said no for some other reason. Trying again may work.
-    case refused(status: Int)
+    /// Every photo of every item, main photo first.
+    var photos: [Photo] { items.flatMap { [$0.mainPhoto] + $0.extraPhotos } }
 }
 
 /// Keeps items on AWS: their details with the backend, their photos in S3.
@@ -34,6 +29,14 @@ struct ItemStorage {
     let backend: Backend
     /// Sends photos straight to S3, which mustn't be given the sign-in token.
     let sendToS3: Backend.Send
+
+    /// Why the backend or S3 turned a batch down.
+    enum Refusal: Error, Equatable {
+        /// It would take the account past this many items today.
+        case dailyCap(Int)
+        /// Turned down for some other reason. Trying again may work.
+        case status(Int)
+    }
 
     /// How many photos upload at once.
     private static let uploadsAtOnce = 4
@@ -46,7 +49,7 @@ struct ItemStorage {
         let body = SaveBody(batch)
         let links = try await uploadLinks(path, body)
 
-        let photos = batch.items.flatMap { [$0.mainPhoto] + $0.extraPhotos }
+        let photos = batch.photos
         let needed = Dictionary(grouping: links) { $0.photo.lowercased() }
         let sending = photos.filter { needed[$0.id.text] != nil }
         var done = photos.count - sending.count
@@ -87,9 +90,9 @@ struct ItemStorage {
         let status = reply.response.statusCode
         if statuses.contains(status) { return }
         if status == 429, let cap = try? JSONDecoder().decode(CapReached.self, from: reply.data) {
-            throw SaveProblem.dailyCap(cap.cap)
+            throw Refusal.dailyCap(cap.cap)
         }
-        throw SaveProblem.refused(status: status)
+        throw Refusal.status(status)
     }
 
     /// Makes each copy the backend asked for, and sends it to S3 as a form post.
@@ -97,12 +100,12 @@ struct ItemStorage {
         _ file: PhotoFile, _ copies: [UploadLink], send: Backend.Send
     ) async throws {
         for link in copies {
-            guard let copy = PhotoCopy(rawValue: link.copy) else { continue }
-            let jpeg = try copy.jpeg(of: file)
+            // Frees the whole photo's pixels as soon as the copy is made.
+            let jpeg = try autoreleasepool { try link.copy.jpeg(of: file) }
             try Task.checkCancellation()
             let (_, response) = try await send(link.request(sending: jpeg))
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(status) else { throw SaveProblem.refused(status: status) }
+            guard (200..<300).contains(status) else { throw Refusal.status(status) }
         }
     }
 }
@@ -136,7 +139,7 @@ private struct UploadLinks: Decodable {
 /// Lets one copy of one photo go straight to S3, for the next 15 minutes.
 private struct UploadLink: Decodable, Sendable {
     let photo: String
-    let copy: String
+    let copy: PhotoCopy
     let url: URL
     /// Form fields S3 checks against the backend's signature.
     let fields: [String: String]

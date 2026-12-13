@@ -621,7 +621,7 @@ struct NextStepTests {
 
     @Test func saysWhenTheDailyCapIsReached() async {
         await passAll()
-        saving.error = SaveProblem.dailyCap(100)
+        saving.error = ItemStorage.Refusal.dailyCap(100)
 
         #expect(await !batch.save())
 
@@ -647,6 +647,16 @@ struct NextStepTests {
         #expect(await batch.save())
         // The same items, so they're never saved twice.
         #expect(saving.saved.map(\.id) == items)
+    }
+
+    @Test(arguments: [URLError(.cancelled) as Error, CancellationError()])
+    func runningOutOfTimeIsntBeingOffline(_ stopped: Error) async {
+        await passAll()
+        saving.error = stopped
+
+        _ = await batch.save()
+
+        #expect(batch.nextStep.problem == "Couldn't save your items.")
     }
 
     @Test func saysWhenItCantSaveOffline() async {

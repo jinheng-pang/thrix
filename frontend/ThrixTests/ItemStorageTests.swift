@@ -103,7 +103,7 @@ struct ItemStorageTests {
     @Test func checksTheDailyCapBeforeSendingAnyPhotos() async throws {
         phone.api.loggedToday = 99
 
-        await #expect(throws: SaveProblem.dailyCap(100)) {
+        await #expect(throws: ItemStorage.Refusal.dailyCap(100)) {
             try await storage.save(try coatAndScarf()) { _, _ in }
         }
         #expect(phone.s3.posts.isEmpty)
