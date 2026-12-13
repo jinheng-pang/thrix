@@ -51,6 +51,8 @@ export class ThrixStack extends Stack {
       integration: new HttpLambdaIntegration("HealthIntegration", this.handler("Health")),
       authorizer: new HttpNoneAuthorizer(),
     });
+    // Where the app reaches the backend (frontend/Thrix/Backend/Backend.swift).
+    new CfnOutput(this, "ApiUrl", { value: api.apiEndpoint });
     api.addRoutes({
       path: "/me",
       methods: [HttpMethod.GET],

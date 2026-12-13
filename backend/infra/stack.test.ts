@@ -23,6 +23,13 @@ describe("API", () => {
   test("has GET /me", () => {
     template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: "GET /me" });
   });
+
+  test("prints its address at deploy, for the app", () => {
+    const [api] = Object.keys(template.findResources("AWS::ApiGatewayV2::Api"));
+    template.hasOutput("ApiUrl", {
+      Value: { "Fn::GetAtt": [api, "ApiEndpoint"] },
+    });
+  });
 });
 
 describe("Accounts", () => {

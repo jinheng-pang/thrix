@@ -8,6 +8,9 @@ final class Session {
     /// The signed-in account, or nil when signed out.
     var account: Account? { saved?.account }
 
+    /// What proves to our backend who's signed in, for about an hour.
+    var accessToken: String? { saved?.tokens.access }
+
     /// The last sign-in method used on this phone, even after signing out.
     private(set) var lastUsed: SignInMethod?
 
@@ -51,18 +54,34 @@ final class Session {
 
     /// Checks the session is still good. Offline, they stay signed in.
     func resume() async {
-        guard let current = saved else { return }
+        // Offline, or Cognito is having trouble. Try again next time.
+        _ = try? await refresh()
+    }
+
+    /// A new access token, once our backend has turned down `stale`. Nil once that
+    /// account is signed out, which includes when its session has run out. Throws if
+    /// Cognito can't be reached.
+    func freshAccessToken(for account: Account, replacing stale: String) async throws -> String? {
+        guard let current = saved, current.account == account else { return nil }
+        // Another request may have got one already.
+        if current.tokens.access != stale { return current.tokens.access }
+        return try await refresh()?.access
+    }
+
+    /// Gets new tokens from Cognito, or ends the session if it's over.
+    private func refresh() async throws -> Cognito.Tokens? {
+        guard let current = saved else { return nil }
         do {
             let tokens = try await cognito.refresh(current.tokens)
             // They may have signed out while we waited.
-            guard saved == current else { return }
+            guard saved == current else { return nil }
             save(SavedSession(account: current.account, tokens: tokens))
+            return tokens
         } catch Cognito.Failure.notAuthorized {
-            guard saved == current else { return }
+            guard saved == current else { return nil }
             forget()
             hasEnded = true
-        } catch {
-            // Offline, or Cognito is having trouble. Try again next time.
+            return nil
         }
     }
 

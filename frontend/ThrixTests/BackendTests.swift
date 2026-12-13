@@ -1,0 +1,98 @@
+import Foundation
+import Testing
+@testable import Thrix
+
+@MainActor
+struct BackendTests {
+    let phone: FakePhone
+
+    init() throws {
+        phone = try FakePhone()
+    }
+
+    @Test func callsAsTheSignedInAccount() async throws {
+        let session = try await phone.launchAppSignedIn()
+
+        let (data, response) = try await phone.backend(for: session).call("GET", "/me")
+
+        #expect(response.statusCode == 200)
+        #expect(String(decoding: data, as: UTF8.self) == #"{"account":"account-123"}"#)
+    }
+
+    @Test func getsANewTokenOnceTheOldOneRunsOut() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = ["newer-access"]
+
+        let (_, response) = try await phone.backend(for: session).call("GET", "/me")
+
+        #expect(response.statusCode == 200)
+    }
+
+    @Test func keepsTheNewTokenForNextTime() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = ["newer-access"]
+        _ = try await phone.backend(for: session).call("GET", "/me")
+        // Cognito would refuse to refresh again, so only a kept token gets through.
+        phone.server.refreshTokenIsValid = false
+
+        let nextTime = phone.launchApp()
+        let (_, response) = try await phone.backend(for: nextTime).call("GET", "/me")
+
+        #expect(response.statusCode == 200)
+    }
+
+    @Test func endsTheSessionOnceItCantGetANewToken() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = []
+        phone.server.refreshTokenIsValid = false
+
+        await #expect(throws: Backend.Failure.signedOut) {
+            try await phone.backend(for: session).call("GET", "/me")
+        }
+        #expect(session.account == nil)
+        #expect(session.hasEnded)
+    }
+
+    @Test func saysWhenItsOffline() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.offline = true
+
+        await #expect(throws: URLError.self) {
+            try await phone.backend(for: session).call("GET", "/me")
+        }
+        #expect(session.account != nil)
+    }
+
+    @Test func staysSignedInWhenOfflineForANewToken() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = ["newer-access"]
+        phone.server.offline = true
+
+        await #expect(throws: URLError.self) {
+            try await phone.backend(for: session).call("GET", "/me")
+        }
+        #expect(session.account != nil)
+        #expect(!session.hasEnded)
+    }
+
+    @Test func sendsNothingWhenSignedOut() async throws {
+        let session = try await phone.launchAppSignedIn()
+        session.signOut()
+
+        await #expect(throws: Backend.Failure.signedOut) {
+            try await phone.backend(for: session).call("GET", "/me")
+        }
+        #expect(phone.api.answered.isEmpty)
+    }
+
+    @Test func stopsIfTheySignOutWhileItGetsANewToken() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = ["newer-access"]
+        phone.server.beforeAnswering = { session.signOut() }
+
+        await #expect(throws: Backend.Failure.signedOut) {
+            try await phone.backend(for: session).call("GET", "/me")
+        }
+        #expect(phone.api.answered.isEmpty)
+    }
+}

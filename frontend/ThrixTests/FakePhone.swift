@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class FakePhone {
     let server = FakeCognito()
+    let api = FakeBackend()
     /// A folder where the app keeps things other than the session.
     let folder: URL
 
@@ -28,6 +29,13 @@ final class FakePhone {
         try await session.sendCode(to: "mia@example.com")
         try await session.signIn(code: FakeCognito.rightCode)
         return session
+    }
+
+    /// Thrix's backend, as the app reaches it with this session.
+    func backend(for session: Session) -> Backend {
+        Backend(url: URL(string: "https://api.example.com")!, session: session) {
+            try await self.api.answer($0)
+        }
     }
 }
 
