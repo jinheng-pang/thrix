@@ -32,7 +32,9 @@ final class PhoneCopy {
         try? data.write(to: list, options: .atomic)
 
         let kept = Set(items.map { photoFile($0.mainPhoto).lastPathComponent })
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: photos.path())) ?? []
+        // Not percent-encoded: the phone's folder is "Application Support", with a space.
+        let folder = photos.path(percentEncoded: false)
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
         for file in files where !kept.contains(file) {
             try? FileManager.default.removeItem(at: photos.appending(path: file))
         }
@@ -49,7 +51,7 @@ final class PhoneCopy {
         let file = photoFile(mainPhoto)
         // Reading and decoding a photo is too slow to do while scrolling.
         return await Task.detached(priority: .userInitiated) {
-            await UIImage(contentsOfFile: file.path())?.byPreparingForDisplay()
+            await UIImage(contentsOfFile: file.path(percentEncoded: false))?.byPreparingForDisplay()
         }.value
     }
 

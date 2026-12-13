@@ -4,25 +4,43 @@ import UIKit
 @testable import Thrix
 
 struct ItemPageTests {
-    private let main = UIImage(), back = UIImage(), label = UIImage()
+    private let main = UUID(), back = UUID(), label = UUID()
+
+    private func item(extraPhotos: [UUID] = []) -> Item {
+        Item(id: UUID(), batch: UUID(), mainPhoto: main, extraPhotos: extraPhotos, loggedAt: .now)
+    }
 
     @Test func showsTheMainPhotoFirstThenExtraPhotosInOrder() {
-        let item = Item(id: UUID(), mainPhoto: main, extraPhotos: [back, label], loggedAt: .now)
+        let photos = ItemPagePhotos(item(extraPhotos: [back, label]))
 
-        let photos = ItemPagePhotos(item)
-
-        #expect(photos.all.map { ObjectIdentifier($0.image) } == [main, back, label].map(ObjectIdentifier.init))
+        #expect(photos.all.map(\.photo) == [main, back, label])
         #expect(photos.all.map(\.spokenName) == ["Main photo", "Extra photo 1 of 2", "Extra photo 2 of 2"])
         #expect(photos.hasDots)
     }
 
     @Test func hasNoDotsWithOnePhoto() {
-        let item = Item(id: UUID(), mainPhoto: main, loggedAt: .now)
-
-        let photos = ItemPagePhotos(item)
+        let photos = ItemPagePhotos(item())
 
         #expect(photos.all.map(\.spokenName) == ["Main photo"])
         #expect(!photos.hasDots)
+    }
+
+    @Test func showsEachPhotoOnceItsLoaded() {
+        let image = UIImage()
+
+        let photos = ItemPagePhotos(item(extraPhotos: [back, label]), loaded: [back: image])
+
+        #expect(photos.all.map(\.showing) == [.loading, .photo(image), .loading])
+    }
+
+    @Test func onlyAnExtraPhotoSaysItCouldntLoad() {
+        let small = UIImage()
+
+        // The main photo stays on its small copy, with no message.
+        let photos = ItemPagePhotos(
+            item(extraPhotos: [back, label]), loaded: [main: small], failed: [main, back])
+
+        #expect(photos.all.map(\.showing) == [.photo(small), .failed, .loading])
     }
 
     @Test func saysWhenTheItemWasLoggedInThePhonesOwnFormat() {

@@ -1,22 +1,33 @@
 import SwiftUI
 
-/// One item: its photos, when it was logged, and its notes.
+/// One item: its photos, when it was logged, and its notes. Opens straight away from the
+/// phone's copy, then loads the photos full size and quietly takes on changes from AWS.
 struct ItemPage: View {
-    let item: Item
+    let collection: ItemCollection
+    /// The item as it was when it was tapped.
+    let opened: Item
 
     @Environment(\.dismiss) private var dismiss
     /// Which photo is showing, shared with the full-screen viewer.
     @State private var index = 0
     @State private var isViewing = false
     @State private var isEditing = false
+    /// The best copy of each photo so far, by photo ID.
+    @State private var loaded: [UUID: UIImage] = [:]
+    /// Photos that couldn't be downloaded.
+    @State private var failed: Set<UUID> = []
+    @State private var isDeleted = false
+
+    /// As the collection has it now, which changes if it was changed on another phone.
+    private var item: Item { collection.item(opened.id) ?? opened }
 
     var body: some View {
-        let photos = ItemPagePhotos(item)
+        let photos = ItemPagePhotos(item, loaded: loaded, failed: failed)
         VStack(spacing: 14) {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PhotoPager(photos: photos, index: $index) { isViewing = true }
+                    PhotoPager(photos: photos, index: $index, onTryAgain: tryAgain) { isViewing = true }
                     Text(LoggedLine.text(for: item.loggedAt))
                         .font(.small)
                         .foregroundStyle(Color.muted)
@@ -34,7 +45,50 @@ struct ItemPage: View {
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
         .navigationDestination(isPresented: $isEditing) { ComingSoonPage(title: "Edit item") }
-        .fullScreenCover(isPresented: $isViewing) { PhotoViewer(photos: photos, index: $index) }
+        .fullScreenCover(isPresented: $isViewing) {
+            PhotoViewer(photos: photos, index: $index, onTryAgain: tryAgain)
+        }
+        .alert("This item has been deleted", isPresented: $isDeleted) {
+            Button("OK") { dismiss() }
+        }
+        .task {
+            if await collection.refresh(opened) == .deleted {
+                isViewing = false
+                isDeleted = true
+            }
+        }
+        // Again if its photos changed on another phone.
+        .task(id: [item.mainPhoto] + item.extraPhotos) { await loadPhotos() }
+        .onChange(of: item.extraPhotos.count) {
+            index = min(index, item.extraPhotos.count)
+        }
+    }
+
+    /// The main photo's small copy straight away, then every photo full size.
+    private func loadPhotos() async {
+        let item = item
+        if loaded[item.mainPhoto] == nil, let small = await collection.photo(of: item) {
+            loaded[item.mainPhoto] = small
+        }
+        await withTaskGroup(of: (UUID, UIImage?).self) { group in
+            for photo in [item.mainPhoto] + item.extraPhotos where !failed.contains(photo) {
+                group.addTask { await (photo, collection.fullPhoto(photo, of: item)) }
+            }
+            for await (photo, image) in group {
+                if let image { loaded[photo] = image } else { failed.insert(photo) }
+            }
+        }
+    }
+
+    private func tryAgain(_ photo: UUID) {
+        failed.remove(photo)
+        Task {
+            if let image = await collection.fullPhoto(photo, of: item) {
+                loaded[photo] = image
+            } else {
+                failed.insert(photo)
+            }
+        }
     }
 
     private var header: some View {
@@ -83,6 +137,7 @@ struct ItemPage: View {
 private struct PhotoPager: View {
     let photos: ItemPagePhotos
     @Binding var index: Int
+    let onTryAgain: (UUID) -> Void
     let onOpen: () -> Void
 
     var body: some View {
@@ -91,9 +146,16 @@ private struct PhotoPager: View {
                 ForEach(photos.all) { photo in
                     Color.blank
                         .overlay {
-                            Image(uiImage: photo.image)
-                                .resizable()
-                                .scaledToFill()
+                            switch photo.showing {
+                            case .photo(let image):
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                            case .loading:
+                                EmptyView()
+                            case .failed:
+                                CouldntLoad(color: .muted) { onTryAgain(photo.photo) }
+                            }
                         }
                         .clipped()
                         .contentShape(.rect)
@@ -108,7 +170,7 @@ private struct PhotoPager: View {
             .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
             // 350 by 400 on the design's phone.
             .aspectRatio(7 / 8, contentMode: .fit)
-            .photoSwitching(photos, index: $index)
+            .photoSwitching(photos, index: $index, onTryAgain: onTryAgain)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Shows it full screen")
             .accessibilityAction(.default, onOpen)
@@ -119,6 +181,24 @@ private struct PhotoPager: View {
                     .padding(.bottom, 4)
             }
         }
+    }
+}
+
+/// Says an extra photo couldn't be downloaded, with a button to try again.
+struct CouldntLoad: View {
+    let color: Color
+    let onTryAgain: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Couldn't load this photo")
+                .font(.small)
+                .foregroundStyle(color)
+            Button("Try again", action: onTryAgain)
+                .buttonStyle(PlainPillButtonStyle(font: .label, height: 40, border: .black.opacity(0.06)))
+                .fixedSize()
+        }
+        .padding(20)
     }
 }
 
@@ -145,34 +225,55 @@ struct PageDots: View {
 
 extension View {
     /// Makes a row of photos one VoiceOver element, named for the photo showing, where
-    /// swiping up or down moves between them.
-    @ViewBuilder
-    func photoSwitching(_ photos: ItemPagePhotos, index: Binding<Int>) -> some View {
-        let named = accessibilityElement(children: .ignore)
-            .accessibilityLabel(photos.all[min(index.wrappedValue, photos.all.count - 1)].spokenName)
+    /// swiping up or down moves between them. One that couldn't load says so, and can be
+    /// tried again.
+    func photoSwitching(
+        _ photos: ItemPagePhotos, index: Binding<Int>, onTryAgain: @escaping (UUID) -> Void
+    ) -> some View {
+        let current = photos.all[min(index.wrappedValue, photos.all.count - 1)]
+        return accessibilityElement(children: .ignore)
+            .accessibilityLabel(current.spokenName)
+            .accessibilityValue(current.showing == .failed ? "Couldn't load this photo" : "")
             .accessibilityAddTraits(.isImage)
-        if photos.hasDots {
-            named.accessibilityAdjustableAction { direction in
+            .accessibilityActions {
+                if current.showing == .failed {
+                    Button("Try again") { onTryAgain(current.photo) }
+                }
+            }
+            .modifier(Adjustable(isOn: photos.hasDots, count: photos.all.count, index: index))
+    }
+}
+
+/// Swiping up or down with VoiceOver moves between the photos, when there's more than one.
+private struct Adjustable: ViewModifier {
+    let isOn: Bool
+    let count: Int
+    @Binding var index: Int
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: index.wrappedValue = min(index.wrappedValue + 1, photos.all.count - 1)
-                case .decrement: index.wrappedValue = max(index.wrappedValue - 1, 0)
+                case .increment: index = min(index + 1, count - 1)
+                case .decrement: index = max(index - 1, 0)
                 @unknown default: break
                 }
             }
         } else {
-            named
+            content
         }
     }
 }
 
 #if DEBUG
 #Preview("Six photos") {
-    NavigationStack { ItemPage(item: SampleItems.all[0]) }
+    let collection = ItemCollection.preview { SampleItems.all }
+    NavigationStack { ItemPage(collection: collection, opened: Item(SampleItems.all[0])) }
+        .task { await collection.load() }
 }
-#Preview("One photo, no notes") {
-    let sample = SampleItems.all[1]
-    NavigationStack {
-        ItemPage(item: Item(id: sample.id, mainPhoto: sample.mainPhoto, loggedAt: .now))
-    }
+#Preview("One photo") {
+    let collection = ItemCollection.preview { SampleItems.all }
+    NavigationStack { ItemPage(collection: collection, opened: Item(SampleItems.all[3])) }
+        .task { await collection.load() }
 }
 #endif

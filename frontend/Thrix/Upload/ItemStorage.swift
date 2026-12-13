@@ -105,7 +105,38 @@ struct ItemStorage {
     /// `Refusal.status(403)` once the link has run out.
     func smallPhoto(of item: SavedItem) async throws -> Data {
         guard let link = item.smallPhoto else { throw Refusal.status(404) }
-        let (data, response) = try await sendToS3(URLRequest(url: link, timeoutInterval: 30))
+        return try await download(link, timeout: 30)
+    }
+
+    /// One item, with links to its photos full size. Nil if it isn't in the account's
+    /// collection, as when it was deleted on another phone.
+    func item(_ id: UUID) async throws -> FetchedItem? {
+        let reply = try await backend.call("GET", "/items/\(id.text)")
+        // Only the backend's own answer means it's gone. API Gateway says 404 too, for a
+        // route it doesn't have yet.
+        if reply.response.statusCode == 404,
+            (try? JSONDecoder().decode(NotFound.self, from: reply.data))?.error == "Not found"
+        {
+            return nil
+        }
+        try check(reply, expecting: [200])
+        let listed = try SavedItem.decoder.decode(CollectionPage.Listed.self, from: reply.data)
+        let links = try JSONDecoder().decode(FullSizeLinks.self, from: reply.data).fullSize
+        return FetchedItem(
+            item: listed.saved,
+            fullSize: Dictionary(uniqueKeysWithValues: links.compactMap { photo, link in
+                UUID(uuidString: photo).map { ($0, link) }
+            }))
+    }
+
+    /// Downloads a photo full size, by a link `item(_:)` gave. Throws
+    /// `Refusal.status(403)` once the link has run out.
+    func fullPhoto(at link: URL) async throws -> Data {
+        try await download(link, timeout: 60)
+    }
+
+    private func download(_ link: URL, timeout: TimeInterval) async throws -> Data {
+        let (data, response) = try await sendToS3(URLRequest(url: link, timeoutInterval: timeout))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw Refusal.status(status) }
         return data
@@ -175,6 +206,21 @@ struct SavedItem: Codable, Equatable, Sendable {
         }
         return decoder
     }()
+}
+
+/// One item as AWS has it now, with where to download each of its photos full size, by
+/// photo ID, for an hour after it's fetched.
+struct FetchedItem: Equatable, Sendable {
+    let item: SavedItem
+    let fullSize: [UUID: URL]
+}
+
+private struct FullSizeLinks: Decodable {
+    let fullSize: [String: URL]
+}
+
+private struct NotFound: Decodable {
+    let error: String
 }
 
 private struct CollectionPage: Decodable {

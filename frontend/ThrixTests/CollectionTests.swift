@@ -7,20 +7,27 @@ import UIKit
 struct CollectionTests {
     /// Where the phone keeps its copy of the collection.
     private let folder: URL
+    /// Where it keeps photos full size, which iOS can clear.
+    private let cache: URL
     private let store = FakeItemStore()
     /// What the phone's clock says.
     private let clock = Clock()
 
     init() throws {
-        folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        // Named like the phone's "Application Support", as a space in the path once hid
+        // every photo.
+        folder = FileManager.default.temporaryDirectory
+            .appending(path: "Application Support \(UUID().uuidString)")
+        cache = FileManager.default.temporaryDirectory.appending(path: "Full Photos \(UUID().uuidString)")
     }
 
     /// Opening the collection, as when the app opens.
     private func open() -> ItemCollection {
         ItemCollection(
-            copy: PhoneCopy(folder: folder), fetchItems: store.fetch, saveItems: store.save,
-            downloadPhoto: store.download, isSignedIn: { [store] in store.isSignedIn },
-            now: { [clock] in clock.now })
+            copy: PhoneCopy(folder: folder), fullPhotos: FullPhotos(folder: cache),
+            fetchItems: store.fetch, fetchItem: store.fetchOne, saveItems: store.save,
+            downloadPhoto: store.download, downloadFullPhoto: store.downloadFull,
+            isSignedIn: { [store] in store.isSignedIn }, now: { [clock] in clock.now })
     }
 
     private func saved(daysAgo: Double, batch: UUID = UUID(), position: Int = 0) -> SavedItem {
@@ -247,6 +254,121 @@ struct CollectionTests {
         #expect(await collection.photo(of: item) == nil)
     }
 
+    // MARK: One item
+
+    /// An item with one extra photo, whose full-size photos are on AWS.
+    private func withExtraPhoto(notes: String = "") -> SavedItem {
+        let item = saved(daysAgo: 1).with(extraPhotos: [UUID()], notes: notes)
+        for photo in [item.mainPhoto] + item.extraPhotos { store.fullPhotos[photo] = Self.jpeg }
+        return item
+    }
+
+    @Test func takesOnChangesMadeOnAnotherPhone() async throws {
+        let item = withExtraPhoto(notes: "Wool")
+        store.items = [item]
+        let collection = open()
+        await collection.load()
+        store.items = [item.with(extraPhotos: item.extraPhotos, notes: "Wool, mended")]
+
+        #expect(await collection.refresh(Item(item)) == .current)
+
+        #expect(collection.item(item.id)?.notes == "Wool, mended")
+        // And keeps them for offline.
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(nextTime.item(item.id)?.notes == "Wool, mended")
+    }
+
+    @Test func anItemDeletedOnAnotherPhoneIsGone() async throws {
+        let deleted = withExtraPhoto(), kept = withExtraPhoto()
+        store.items = [deleted, kept]
+        let collection = open()
+        await collection.load()
+        store.items = [kept]
+
+        #expect(await collection.refresh(Item(deleted)) == .deleted)
+
+        #expect(ids(collection) == [kept.id])
+        #expect(collection.item(deleted.id) == nil)
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(ids(nextTime) == [kept.id])
+    }
+
+    @Test func offlineAnItemStaysAsItWas() async throws {
+        let item = withExtraPhoto(notes: "Wool")
+        store.items = [item]
+        let collection = open()
+        await collection.load()
+        store.isOffline = true
+
+        #expect(await collection.refresh(Item(item)) == .unreachable)
+
+        #expect(collection.item(item.id)?.notes == "Wool")
+    }
+
+    @Test func downloadsFullSizePhotosAndKeepsThem() async throws {
+        let saved = withExtraPhoto()
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        let item = try #require(collection.item(saved.id))
+
+        #expect(await collection.fullPhoto(saved.mainPhoto, of: item) != nil)
+        #expect(await collection.fullPhoto(saved.extraPhotos[0], of: item) != nil)
+        // The links to both came at once.
+        #expect(store.itemFetches == 1)
+
+        // Opening it again doesn't download them again, even offline.
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(await nextTime.fullPhoto(saved.extraPhotos[0], of: item) != nil)
+        #expect(store.fullDownloads == 2)
+    }
+
+    @Test func aFullSizePhotoThatCantBeDownloadedIsNothing() async throws {
+        let saved = withExtraPhoto()
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        store.isOffline = true
+
+        #expect(await collection.fullPhoto(saved.extraPhotos[0], of: Item(saved)) == nil)
+
+        // Back online, trying again works.
+        store.isOffline = false
+        #expect(await collection.fullPhoto(saved.extraPhotos[0], of: Item(saved)) != nil)
+    }
+
+    @Test func doesntKeepAFullSizePhotoThatArrivesAfterSigningOut() async throws {
+        let saved = withExtraPhoto()
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        store.beforeDownloading = { [store] in store.isSignedIn = false }
+
+        #expect(await collection.fullPhoto(saved.extraPhotos[0], of: Item(saved)) == nil)
+        store.isSignedIn = true
+        store.isOffline = true
+        #expect(await collection.fullPhoto(saved.extraPhotos[0], of: Item(saved)) == nil)
+    }
+
+    @Test func getsNewFullSizeLinksOnceTheOldOnesRunOut() async throws {
+        let saved = withExtraPhoto()
+        store.items = [saved]
+        let collection = open()
+        await collection.load()
+        _ = await collection.fullPhoto(saved.mainPhoto, of: Item(saved))
+
+        clock.now += 56 * 60
+        #expect(await collection.fullPhoto(saved.extraPhotos[0], of: Item(saved)) != nil)
+
+        #expect(store.itemFetches == 2)
+    }
+
     // MARK: Signing out while it's in use
 
     @Test func doesntKeepAListThatArrivesAfterSigningOut() async {
@@ -377,6 +499,15 @@ private final class Clock {
     var now = Date(timeIntervalSince1970: 1_797_000_000)
 }
 
+extension SavedItem {
+    /// The same item with other extra photos and notes, as when it's edited.
+    fileprivate func with(extraPhotos: [UUID], notes: String) -> SavedItem {
+        SavedItem(
+            id: id, batch: batch, loggedAt: loggedAt, position: position, mainPhoto: mainPhoto,
+            smallPhoto: smallPhoto, extraPhotos: extraPhotos, notes: notes)
+    }
+}
+
 /// Where items are kept on AWS.
 @MainActor
 private final class FakeItemStore {
@@ -414,6 +545,34 @@ private final class FakeItemStore {
         for fetch in heldFetches { fetch.resume() }
         heldFetches = []
         for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// Photos full size, by ID.
+    var fullPhotos: [UUID: Data] = [:]
+    private(set) var itemFetches = 0
+    private(set) var fullDownloads = 0
+
+    func fetchOne(_ id: UUID) async throws -> FetchedItem? {
+        beforeAnswering?()
+        beforeAnswering = nil
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        itemFetches += 1
+        guard let item = items.first(where: { $0.id == id }) else { return nil }
+        let photos = [item.mainPhoto] + item.extraPhotos
+        return FetchedItem(item: item, fullSize: Dictionary(uniqueKeysWithValues: photos.map {
+            ($0, URL(string: "https://s3.example.com/full/\($0.uuidString)")!)
+        }))
+    }
+
+    func downloadFull(_ link: URL) async throws -> Data {
+        beforeDownloading?()
+        beforeDownloading = nil
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        guard let photo = UUID(uuidString: link.lastPathComponent).flatMap({ fullPhotos[$0] }) else {
+            throw ItemStorage.Refusal.status(403)
+        }
+        fullDownloads += 1
+        return photo
     }
 
     func download(_ item: SavedItem) async throws -> Data {
