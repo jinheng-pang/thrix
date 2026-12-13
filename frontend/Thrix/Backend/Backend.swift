@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 struct Backend {
     typealias Send = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    typealias Reply = (data: Data, response: HTTPURLResponse)
 
     enum Failure: Error {
         /// No one is signed in, or the account the call was for has signed out.
@@ -17,32 +18,30 @@ struct Backend {
 
     /// Sends one request, and gives back whatever the backend answers. If the access
     /// token has run out, it gets a new one and tries once more. Throws `URLError` offline.
-    func call(
-        _ method: String, _ path: String, body: Data? = nil
-    ) async throws -> (Data, HTTPURLResponse) {
+    func call(_ method: String, _ path: String) async throws -> Reply {
         guard let account = session.account, let token = session.accessToken else {
             throw Failure.signedOut
         }
         var request = URLRequest(url: url.appending(path: path), timeoutInterval: 20)
         request.httpMethod = method
-        request.httpBody = body
-        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
 
-        let reply = try await send(request, with: token)
+        let reply = try await send(request, as: account, with: token)
         // API Gateway's sign-in check says 401 once an access token is over an hour old.
-        guard reply.1.statusCode == 401 else { return reply }
+        guard reply.response.statusCode == 401 else { return reply }
         guard let fresh = try await session.freshAccessToken(for: account, replacing: token) else {
             throw Failure.signedOut
         }
-        return try await send(request, with: fresh)
+        return try await send(request, as: account, with: fresh)
     }
 
     private func send(
-        _ request: URLRequest, with token: String
-    ) async throws -> (Data, HTTPURLResponse) {
+        _ request: URLRequest, as account: Account, with token: String
+    ) async throws -> Reply {
         var request = request
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await send(request)
+        // They signed out while it was on its way, so it's no longer theirs to see.
+        guard session.account == account else { throw Failure.signedOut }
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, response)
     }

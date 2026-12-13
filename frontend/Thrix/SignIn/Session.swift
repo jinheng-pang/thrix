@@ -73,16 +73,21 @@ final class Session {
         guard let current = saved else { return nil }
         do {
             let tokens = try await cognito.refresh(current.tokens)
-            // They may have signed out while we waited.
-            guard saved == current else { return nil }
+            // They may have signed out, or another refresh got there first, while we waited.
+            guard saved == current else { return tokensNow(for: current.account) }
             save(SavedSession(account: current.account, tokens: tokens))
             return tokens
         } catch Cognito.Failure.notAuthorized {
-            guard saved == current else { return nil }
+            guard saved == current else { return tokensNow(for: current.account) }
             forget()
             hasEnded = true
             return nil
         }
+    }
+
+    /// The tokens there are now, if this account is still the one signed in.
+    private func tokensNow(for account: Account) -> Cognito.Tokens? {
+        saved?.account == account ? saved?.tokens : nil
     }
 
     /// Signs out right away, then tells Cognito in the background.

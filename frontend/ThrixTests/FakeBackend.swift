@@ -10,10 +10,15 @@ final class FakeBackend {
 
     var offline = false
 
+    /// Runs once, while the app waits for its next answer.
+    var beforeAnswering: (() -> Void)?
+
     /// Every request that got past the sign-in check.
     private(set) var answered: [URLRequest] = []
 
     func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        beforeAnswering?()
+        beforeAnswering = nil
         if offline { throw URLError(.notConnectedToInternet) }
         let token = request.value(forHTTPHeaderField: "Authorization")?
             .replacingOccurrences(of: "Bearer ", with: "")

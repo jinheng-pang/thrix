@@ -41,6 +41,21 @@ struct BackendTests {
         #expect(response.statusCode == 200)
     }
 
+    @Test func twoCallsCanBothGetANewToken() async throws {
+        let session = try await phone.launchAppSignedIn()
+        phone.api.acceptedTokens = ["newer-access"]
+        // So both are waiting for Cognito at once.
+        phone.server.answerTime = .milliseconds(100)
+        let backend = phone.backend(for: session)
+
+        async let one = backend.call("GET", "/me")
+        async let other = backend.call("GET", "/me")
+
+        #expect(try await one.response.statusCode == 200)
+        #expect(try await other.response.statusCode == 200)
+        #expect(session.account != nil)
+    }
+
     @Test func endsTheSessionOnceItCantGetANewToken() async throws {
         let session = try await phone.launchAppSignedIn()
         phone.api.acceptedTokens = []
@@ -83,6 +98,16 @@ struct BackendTests {
             try await phone.backend(for: session).call("GET", "/me")
         }
         #expect(phone.api.answered.isEmpty)
+    }
+
+    @Test func dropsAReplyThatComesAfterSigningOut() async throws {
+        let session = try await phone.launchAppSignedIn()
+        // Someone else's items must never end up on the phone.
+        phone.api.beforeAnswering = { session.signOut() }
+
+        await #expect(throws: Backend.Failure.signedOut) {
+            try await phone.backend(for: session).call("GET", "/me")
+        }
     }
 
     @Test func stopsIfTheySignOutWhileItGetsANewToken() async throws {
