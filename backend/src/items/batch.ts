@@ -1,0 +1,67 @@
+/** One item in a batch, as the app sends it. The app makes all the IDs. */
+export interface NewItem {
+  id: string;
+  mainPhoto: string;
+  extraPhotos: string[];
+  notes: string;
+}
+
+/** The app checks these too. */
+export const LIMITS = { items: 10, extraPhotos: 5, notes: 1000 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The items of a batch, from a request, or what's wrong with it. */
+export function readBatch(batch: string, body: string | undefined): NewItem[] | { problem: string } {
+  if (!UUID.test(batch)) return { problem: "The batch ID isn't a UUID" };
+  let items: unknown;
+  try {
+    items = JSON.parse(body ?? "").items;
+  } catch {
+    return { problem: "The body isn't JSON" };
+  }
+  if (!Array.isArray(items) || items.length === 0) return { problem: "There are no items" };
+  if (items.length > LIMITS.items) return { problem: `There are more than ${LIMITS.items} items` };
+  if (!items.every(isItem)) return { problem: "An item isn't right" };
+
+  for (const item of items) {
+    if (item.extraPhotos.length > LIMITS.extraPhotos) {
+      return { problem: `An item has more than ${LIMITS.extraPhotos} extra photos` };
+    }
+    if (characters(item.notes) > LIMITS.notes) {
+      return { problem: `An item's notes are over ${LIMITS.notes} characters` };
+    }
+  }
+  const ids = items.map(({ id }) => id.toLowerCase());
+  const photos = items.flatMap(({ mainPhoto, extraPhotos }) => [mainPhoto, ...extraPhotos]);
+  if (hasRepeats(ids)) return { problem: "Two items have the same ID" };
+  if (hasRepeats(photos.map((photo) => photo.toLowerCase()))) {
+    return { problem: "A photo is used twice" };
+  }
+  return items.map(({ id, mainPhoto, extraPhotos, notes }) => ({ id, mainPhoto, extraPhotos, notes }));
+}
+
+function isItem(item: any): item is NewItem {
+  return (
+    typeof item === "object" &&
+    item !== null &&
+    isId(item.id) &&
+    isId(item.mainPhoto) &&
+    Array.isArray(item.extraPhotos) &&
+    item.extraPhotos.every(isId) &&
+    typeof item.notes === "string"
+  );
+}
+
+function isId(id: unknown): id is string {
+  return typeof id === "string" && UUID.test(id);
+}
+
+/** Counted the way the app counts them, so an emoji such as 👍🏽 is one. */
+function characters(text: string): number {
+  return [...new Intl.Segmenter().segment(text)].length;
+}
+
+function hasRepeats(values: string[]): boolean {
+  return new Set(values).size !== values.length;
+}

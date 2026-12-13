@@ -8,6 +8,7 @@ import { Gemini } from "../prettify/gemini";
 import { Jobs } from "../prettify/jobs";
 import { Photos } from "../prettify/photos";
 import { startHandler } from "../prettify/start";
+import { signedIn } from "./accounts";
 import { FakeGoogle, type Reply, sendsPhoto } from "./fake-google";
 import { FakeS3 } from "./fake-s3";
 
@@ -67,10 +68,6 @@ export async function prettifyEndpoint({
       return { httpStatus: response.statusCode, ...JSON.parse(response.body!) };
     },
   };
-}
-
-function signedIn(account: string) {
-  return { requestContext: { authorizer: { jwt: { claims: { sub: account } } } } };
 }
 
 async function database() {

@@ -1,15 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout } from "node:timers/promises";
-import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
   type DynamoDBDocumentClient,
   GetCommand,
   paginateQuery,
-  TransactWriteCommand,
-  type TransactWriteCommandInput,
   UpdateCommand,
   type UpdateCommandInput,
 } from "@aws-sdk/lib-dynamodb";
+import { type Writes, writeTogether } from "../transactions";
 
 export interface Job {
   id: string;
@@ -33,8 +31,6 @@ const LIMITS = {
 /** "month" is for one account, "day" is for everyone. */
 export type Cap = "month" | "day";
 
-type Writes = NonNullable<TransactWriteCommandInput["TransactItems"]>;
-
 /** Every Prettify job, and how much of each cap is used. Kept in DynamoDB. */
 export class Jobs {
   constructor(
@@ -52,7 +48,7 @@ export class Jobs {
       unfinished: "yes",
       deadline: minutesFromNow(LIMITS.waiting),
     };
-    const refused = await this.writeTogether([
+    const refused = await writeTogether(this.db, [
       this.takeUse(job, "month", caps.month),
       this.takeUse(job, "day", caps.day),
       { Put: { TableName: this.tables.jobs, Item: job } },
@@ -92,7 +88,7 @@ export class Jobs {
 
   /** Also gives the job's use back. Does nothing if the job has moved on in the meantime. */
   async fail(job: Job): Promise<void> {
-    await this.writeTogether([
+    await writeTogether(this.db, [
       { Update: { ...this.ending(job, "failed"), ...this.jobsTable } },
       this.giveBackUse(job, "month"),
       this.giveBackUse(job, "day"),
@@ -168,28 +164,6 @@ export class Jobs {
         ExpressionAttributeValues: { ":minusOne": -1 },
       },
     };
-  }
-
-  /**
-   * Makes all of these writes, or none of them. If any of their conditions stop it,
-   * this returns which ones, in order.
-   */
-  private async writeTogether(writes: Writes): Promise<boolean[]> {
-    for (let tries = 1; ; tries++) {
-      try {
-        await this.db.send(new TransactWriteCommand({ TransactItems: writes }));
-        return [];
-      } catch (error) {
-        if (!(error instanceof TransactionCanceledException)) throw error;
-        const reasons = error.CancellationReasons?.map(({ Code }) => Code) ?? [];
-        if (reasons.includes("ConditionalCheckFailed")) {
-          return reasons.map((reason) => reason === "ConditionalCheckFailed");
-        }
-        // Two requests touched the same count at once, so one has to go again.
-        if (!reasons.includes("TransactionConflict") || tries === 10) throw error;
-        await setTimeout(Math.random() * 50 * tries);
-      }
-    }
   }
 }
 

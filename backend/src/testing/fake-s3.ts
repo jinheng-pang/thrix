@@ -1,14 +1,32 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectsCommand,
+  DeleteObjectTaggingCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  NotFound,
+  PutObjectCommand,
+  PutObjectTaggingCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 
 /** S3, but the photos are kept in memory. Links are still made by the real code. */
 export class FakeS3 extends S3Client {
   readonly photos = new Map<string, Uint8Array>();
+  /** Each photo's tags, such as { unsaved: "yes" }. */
+  readonly tags = new Map<string, Record<string, string>>();
 
   constructor() {
     super({
       region: "ap-southeast-2",
       credentials: { accessKeyId: "test", secretAccessKey: "test" },
     });
+  }
+
+  /** What S3 does with a form post to one of `createPresignedPost`'s links. */
+  post(fields: Record<string, string>, photo: Uint8Array) {
+    this.photos.set(fields.key, photo);
+    const tags = [...(fields.tagging ?? "").matchAll(/<Key>(.*?)<\/Key><Value>(.*?)<\/Value>/g)];
+    this.tags.set(fields.key, Object.fromEntries(tags.map(([, key, value]) => [key, value])));
   }
 
   override send = (async (command: unknown) => {
@@ -20,6 +38,27 @@ export class FakeS3 extends S3Client {
       const photo = this.photos.get(command.input.Key!);
       if (!photo) throw new Error(`No photo at ${command.input.Key}`);
       return { Body: { transformToByteArray: async () => photo } };
+    }
+    if (command instanceof HeadObjectCommand) {
+      const photo = this.photos.get(command.input.Key!);
+      if (!photo) throw new NotFound({ message: "NotFound", $metadata: { httpStatusCode: 404 } });
+      return { ContentLength: photo.length };
+    }
+    if (command instanceof PutObjectTaggingCommand) {
+      const { Key, Tagging } = command.input;
+      this.tags.set(Key!, Object.fromEntries(Tagging!.TagSet!.map(({ Key, Value }) => [Key, Value])));
+      return {};
+    }
+    if (command instanceof DeleteObjectTaggingCommand) {
+      this.tags.set(command.input.Key!, {});
+      return {};
+    }
+    if (command instanceof DeleteObjectsCommand) {
+      for (const { Key } of command.input.Delete!.Objects!) {
+        this.photos.delete(Key!);
+        this.tags.delete(Key!);
+      }
+      return { Deleted: command.input.Delete!.Objects };
     }
     throw new Error("FakeS3 doesn't know this command");
   }) as S3Client["send"];
