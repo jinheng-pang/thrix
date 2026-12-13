@@ -44,9 +44,17 @@ _Avoid_: Raw, source, before
 The most **prettified photos** allowed in a set time, for one **account** or for all of Thrix.
 _Avoid_: Limit, quota, credits
 
+**Daily cap**:
+The most **items** one **account** can log in a day. A **batch** that would go over it isn't saved.
+_Avoid_: Limit, quota
+
 **Collection**:
 All the **items** in one **account**, newest first.
 _Avoid_: Home, album, closet, library
+
+**Phone copy**:
+The **collection** as last fetched, kept on the phone with a small copy of each **main photo**, so it shows straight away and offline. Wiped when the **account** signs out or its session runs out.
+_Avoid_: Cache, offline store, local database
 
 **Batch**:
 The **items** logged together in one go, each starting from one picked or taken photo.
