@@ -35,12 +35,12 @@ enum TestPhotos {
 
     /// A photo of random noise, which JPEG can't make small.
     static func noise(size: Int) throws -> PhotoFile {
-        var pixels = [UInt8](repeating: 0, count: size * size * 4)
-        arc4random_buf(&pixels, pixels.count)
         let context = CGContext(
-            data: &pixels, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        // The context owns its pixels, so they stay put while it's used.
+        arc4random_buf(context.data!, size * size * 4)
         return try PhotoFile(encode(context.makeImage()!, as: .png, properties: [:]))
     }
 
@@ -92,15 +92,15 @@ enum TestPhotos {
     static func colour(in data: Data, x: Int, y: Int) -> Colour {
         let source = CGImageSourceCreateWithData(data as CFData, nil)!
         let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-        var pixel = [UInt8](repeating: 0, count: 4)
         let context = CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         // Moves the image so that the point lands on the one pixel drawn.
         context.draw(
             image,
             in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+        let pixel = context.data!.assumingMemoryBound(to: UInt8.self)
         return Colour(red: Int(pixel[0]), green: Int(pixel[1]), blue: Int(pixel[2]))
     }
 }

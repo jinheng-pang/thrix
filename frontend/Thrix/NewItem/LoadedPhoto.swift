@@ -18,13 +18,8 @@ struct LoadedPhoto: Equatable {
     }
 
     init(_ original: Data) throws {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1600,
-        ]
         guard let source = CGImageSourceCreateWithData(original as CFData, nil),
-            let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            let small = source.upright(longSide: 1600)
         else { throw Unreadable() }
         self.init(original: try PhotoFile(original), preview: UIImage(cgImage: small))
     }
@@ -61,4 +56,28 @@ final class PhotoFile: Equatable, Sendable {
     deinit { try? FileManager.default.removeItem(at: url) }
 
     static func == (one: PhotoFile, other: PhotoFile) -> Bool { one === other }
+}
+
+extension CGImageSource {
+    /// The photo turned the right way up, and shrunk to at most `longSide` pixels on its
+    /// long side. It's only the pixels, with none of the details stored alongside them.
+    func upright(longSide: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            // Not the tiny copy some cameras store inside the file.
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            // Turns it as its orientation tag says.
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: longSide,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(self, 0, options as CFDictionary)
+    }
+
+    /// The photo's width and height as stored, before it's turned.
+    var storedSize: (width: Int, height: Int)? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, nil) as? [CFString: Any]
+        guard let width = properties?[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties?[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return (width, height)
+    }
 }
