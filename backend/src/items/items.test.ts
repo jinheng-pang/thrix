@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { itemsEndpoint, newBatch, type TestBatch } from "../testing/items";
+
+type Endpoint = Awaited<ReturnType<typeof itemsEndpoint>>;
 
 /** Batches the endpoints refuse, and why. */
 const tooBig: [string, () => TestBatch][] = [
@@ -370,5 +373,60 @@ describe("Listing the collection", () => {
     const { httpStatus } = await endpoint.list("mia", "bm90LWFuLWl0ZW0");
 
     expect(httpStatus).toBe(400);
+  });
+});
+
+describe("Getting one item", () => {
+  test("gives it as the list does, with links to its full-size photos for an hour", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 2, notes: "Hole on the left cuff" });
+    await endpoint.log(batch, "mia");
+    const [sent] = batch.items;
+
+    const item = await endpoint.get(sent.id, "mia");
+
+    expect(item).toEqual({
+      httpStatus: 200,
+      id: sent.id,
+      batch: batch.id,
+      loggedAt: "2026-12-13T10:00:00.000Z",
+      position: 0,
+      mainPhoto: {
+        id: sent.mainPhoto,
+        small: expect.stringMatching(/^https:/),
+        full: expect.stringMatching(/^https:/),
+      },
+      extraPhotos: sent.extraPhotos.map((id) => ({ id, full: expect.stringMatching(/^https:/) })),
+      notes: "Hole on the left cuff",
+    });
+    const links: string[] = [item.mainPhoto.full, ...item.extraPhotos.map(({ full }: any) => full)];
+    expect(links.map((link) => new URL(link).pathname)).toEqual([
+      `/items/mia/${sent.mainPhoto}`,
+      ...sent.extraPhotos.map((id) => `/items/mia/${id}`),
+    ]);
+    for (const link of links) expect(new URL(link).searchParams.get("X-Amz-Expires")).toBe("3600");
+  });
+
+  test.each<[string, (endpoint: Endpoint) => Promise<string>]>([
+    ["another account's", async (endpoint) => {
+      const batch = newBatch();
+      await endpoint.log(batch, "leo");
+      return batch.items[0].id;
+    }],
+    ["one that was never saved", async () => randomUUID()],
+    ["one taken out of its batch by saving it again", async (endpoint) => {
+      const batch = newBatch(2);
+      await endpoint.log(batch, "mia");
+      const removed = batch.items.pop()!;
+      await endpoint.log(batch, "mia");
+      return removed.id;
+    }],
+    ["an ID that isn't a UUID", async () => "../batch#1"],
+    ["an ID longer than DynamoDB takes", async () => "a".repeat(2000)],
+  ])("says not found for %s", async (_, make) => {
+    const endpoint = await itemsEndpoint();
+    const id = await make(endpoint);
+
+    expect(await endpoint.get(id, "mia")).toEqual({ httpStatus: 404, error: "Not found" });
   });
 });

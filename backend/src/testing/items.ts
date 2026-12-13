@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CreateTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { NewItem } from "../items/batch";
+import { getHandler } from "../items/get";
 import { Items } from "../items/items";
 import { listHandler } from "../items/list";
 import { ItemPhotos } from "../items/photos";
@@ -43,6 +44,7 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
   const uploads = uploadsHandler(items, photos, { dailyCap });
   const save = saveHandler(items, photos, { dailyCap });
   const list = listHandler(items, photos);
+  const get = getHandler(items, photos);
 
   const request = (account: string, batch: string, body: string) => ({
     ...signedIn(account),
@@ -89,6 +91,11 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
       return reply(
         await list({ ...signedIn(account), queryStringParameters: after ? { after } : undefined }),
       );
+    },
+
+    /** The app asks for one item, to show on its page. */
+    async get(id: string, account = "mia") {
+      return reply(await get({ ...signedIn(account), pathParameters: { id } }));
     },
   };
   return endpoint;

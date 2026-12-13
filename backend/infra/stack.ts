@@ -174,7 +174,7 @@ export class ThrixStack extends Stack {
     });
   }
 
-  /** Saves batches of items and lists them. Their photos go straight from the app to S3. */
+  /** Saves batches of items, lists them and gets one. Their photos go straight between the app and S3. */
   private items(api: HttpApi, photos: Bucket) {
     const table = new Table(this, "Items", {
       partitionKey: { name: "account", type: AttributeType.STRING },
@@ -229,6 +229,15 @@ export class ThrixStack extends Stack {
     table.grantReadData(list);
     photos.grantRead(list, "items/*");
     route("/items", HttpMethod.GET, list);
+
+    const get = this.handler("GetItem", "items/get", {
+      environment,
+      timeout: Duration.seconds(10),
+      memorySize: 256,
+    });
+    table.grantReadData(get);
+    photos.grantRead(get, "items/*");
+    route("/items/{id}", HttpMethod.GET, get);
   }
 
   /** Where people sign up and sign in, with Google or an emailed code. */

@@ -103,7 +103,16 @@ export class ItemPhotos {
 
   /** Lets the app download a main photo's small copy for the next hour. */
   async smallLink(account: string, photo: string): Promise<string> {
-    const Key = photoKey(account, { photo, copy: "small" });
+    return this.downloadLink(account, { photo, copy: "small" });
+  }
+
+  /** Lets the app download a photo full size for the next hour. */
+  async fullLink(account: string, photo: string): Promise<string> {
+    return this.downloadLink(account, { photo, copy: "full" });
+  }
+
+  private async downloadLink(account: string, copy: PhotoCopy): Promise<string> {
+    const Key = photoKey(account, copy);
     return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key }), {
       expiresIn: 60 * 60,
     });

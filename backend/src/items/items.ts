@@ -131,6 +131,16 @@ export class Items {
     return { saved };
   }
 
+  /** One of the account's items, if it has it. */
+  async get(account: string, id: string): Promise<Item | undefined> {
+    const { Item } = await this.db.send(
+      new GetCommand({ TableName: this.table, Key: { account, sk: `item#${id}` } }),
+    );
+    if (!Item) return undefined;
+    const { account: _, sk, ...item } = Item;
+    return item as Item;
+  }
+
   /**
    * One page of an account's items, in no particular order, and a marker for the next
    * page if there may be more. Says nothing if `after` isn't a marker it gave.

@@ -70,7 +70,8 @@ function isItem(item: any): item is NewItem {
   );
 }
 
-function isId(id: unknown): id is string {
+/** Whether it's an ID the app could have made: a UUID. */
+export function isId(id: unknown): id is string {
   return typeof id === "string" && UUID.test(id);
 }
 
