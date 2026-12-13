@@ -533,6 +533,38 @@ describe("Editing an item", () => {
     expect((await endpoint.list("leo")).items.map(({ notes }: any) => notes)).not.toContain("Mine now");
   });
 
+  test("saved on two phones at the same moment never leaves the item without a photo it has", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 1 });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const [kept] = item.extraPhotos;
+    const added = randomUUID();
+    const { uploads } = await endpoint.editUploads(item.id, { extraPhotos: [kept, added], notes: "" });
+    endpoint.upload(uploads[0]);
+
+    const saves = await Promise.all([
+      endpoint.saveEdit(item.id, { extraPhotos: [], notes: "Phone A" }),
+      endpoint.saveEdit(item.id, { extraPhotos: [kept, added], notes: "Phone B" }),
+    ]);
+
+    expect(saves.map(({ httpStatus }) => httpStatus)).toContain(200);
+    const { extraPhotos } = await endpoint.get(item.id);
+    for (const photo of extraPhotos) expect(endpoint.photos.has(`items/mia/${photo}`)).toBe(true);
+  });
+
+  test("treats a photo ID in other letter case as a new photo, as S3 does", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { extraPhotos: 1 });
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const shouted = item.extraPhotos[0].toUpperCase();
+
+    const saved = await endpoint.saveEdit(item.id, { extraPhotos: [shouted], notes: "" });
+
+    expect(saved).toMatchObject({ httpStatus: 409, missing: [{ photo: shouted }] });
+  });
+
   test("keeps the batch's record up to date, so saving the batch again deletes the right photos", async () => {
     const endpoint = await itemsEndpoint();
     const batch = newBatch(2);

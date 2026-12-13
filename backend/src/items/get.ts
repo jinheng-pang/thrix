@@ -1,6 +1,5 @@
 import { accountId, json, type SignedInEvent } from "../http";
 import * as aws from "./aws";
-import { isId } from "./batch";
 import type { Item, Items } from "./items";
 import { listed } from "./list";
 import type { ItemPhotos } from "./photos";
@@ -12,9 +11,7 @@ export type ItemEvent = SignedInEvent & { pathParameters: { id: string }; body?:
 export function getHandler(items: Items, photos: ItemPhotos) {
   return async (event: ItemEvent) => {
     const account = accountId(event);
-    const { id } = event.pathParameters;
-    // Anyone else's item, or a deleted one, looks the same as one that never was.
-    const item = isId(id) ? await items.get(account, id) : undefined;
+    const item = await items.get(account, event.pathParameters.id);
     if (!item) return notFound();
     return json(200, await shown(account, item, photos));
   };

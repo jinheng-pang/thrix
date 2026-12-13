@@ -42,12 +42,8 @@ export function readBatch(batch: string, body: string | undefined): NewItem[] | 
   }
 
   for (const item of items) {
-    if (item.extraPhotos.length > LIMITS.extraPhotos) {
-      return { problem: `An item has more than ${LIMITS.extraPhotos} extra photos` };
-    }
-    if (characters(item.notes) > LIMITS.notes) {
-      return { problem: `An item's notes are over ${LIMITS.notes} characters` };
-    }
+    const problem = tooBig(item);
+    if (problem) return { problem: `An item has ${problem}` };
   }
   const ids = items.map(({ id }) => id.toLowerCase());
   const photos = items.flatMap(({ mainPhoto, extraPhotos }) => [mainPhoto, ...extraPhotos]);
@@ -59,52 +55,47 @@ export function readBatch(batch: string, body: string | undefined): NewItem[] | 
 }
 
 /** What an edit can change: an item's extra photos and notes, as they should be now. */
-export type Change = Pick<NewItem, "extraPhotos" | "notes">;
+export type Edit = Pick<NewItem, "extraPhotos" | "notes">;
 
 /**
  * An edit of `item`, from a request, or what's wrong with it. It has the same limits as
  * an item in a batch, and can't use the item's main photo as an extra one.
  */
-export function readChange(
-  body: string | undefined,
-  item: Pick<NewItem, "mainPhoto">,
-): Change | { problem: string } {
-  let change: any;
+export function readEdit(body: string | undefined, item: Pick<NewItem, "mainPhoto">): Edit | { problem: string } {
+  let edit: any;
   try {
-    change = JSON.parse(body ?? "");
+    edit = JSON.parse(body ?? "");
   } catch {
     return { problem: "The body isn't JSON" };
   }
-  if (
-    typeof change !== "object" ||
-    change === null ||
-    !Array.isArray(change.extraPhotos) ||
-    !change.extraPhotos.every(isId) ||
-    typeof change.notes !== "string"
-  ) {
-    return { problem: "An edit needs a list of extra photos and notes" };
-  }
-  const { extraPhotos, notes } = change as Change;
-  if (extraPhotos.length > LIMITS.extraPhotos) {
-    return { problem: `There are more than ${LIMITS.extraPhotos} extra photos` };
-  }
-  if (characters(notes) > LIMITS.notes) return { problem: `The notes are over ${LIMITS.notes} characters` };
-  if (hasRepeats([item.mainPhoto, ...extraPhotos].map((photo) => photo.toLowerCase()))) {
+  if (!isEdit(edit)) return { problem: "An edit needs a list of extra photos and notes" };
+  const problem = tooBig(edit);
+  if (problem) return { problem: `The item would have ${problem}` };
+  if (hasRepeats([item.mainPhoto, ...edit.extraPhotos].map((photo) => photo.toLowerCase()))) {
     return { problem: "A photo is used twice" };
   }
-  return { extraPhotos, notes };
+  return { extraPhotos: edit.extraPhotos, notes: edit.notes };
+}
+
+/** What makes an item too big, if anything. */
+function tooBig({ extraPhotos, notes }: Edit): string | undefined {
+  if (extraPhotos.length > LIMITS.extraPhotos) return `more than ${LIMITS.extraPhotos} extra photos`;
+  if (characters(notes) > LIMITS.notes) return `notes over ${LIMITS.notes} characters`;
+  return undefined;
+}
+
+function isEdit(edit: any): edit is Edit {
+  return (
+    typeof edit === "object" &&
+    edit !== null &&
+    Array.isArray(edit.extraPhotos) &&
+    edit.extraPhotos.every(isId) &&
+    typeof edit.notes === "string"
+  );
 }
 
 function isItem(item: any): item is NewItem {
-  return (
-    typeof item === "object" &&
-    item !== null &&
-    isId(item.id) &&
-    isId(item.mainPhoto) &&
-    Array.isArray(item.extraPhotos) &&
-    item.extraPhotos.every(isId) &&
-    typeof item.notes === "string"
-  );
+  return isEdit(item) && isId((item as any).id) && isId((item as any).mainPhoto);
 }
 
 /** Whether it's an ID the app could have made: a UUID. */
