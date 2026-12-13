@@ -151,4 +151,23 @@ struct ItemStorageTests {
     @Test func anEmptyCollection() async throws {
         #expect(try await storage.items().isEmpty)
     }
+
+    @Test func downloadsASmallPhoto() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let coat = try #require(try await storage.items().first { $0.id == batch.items[0].id })
+
+        let photo = try await storage.smallPhoto(of: coat)
+
+        #expect(photo == phone.s3.files[FakeBackend.key(coat.mainPhoto, "small")])
+    }
+
+    @Test func saysWhenAPhotoCantBeDownloaded() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let coat = try #require(try await storage.items().first { $0.id == batch.items[0].id })
+        phone.s3.offline = true
+
+        await #expect(throws: URLError.self) { try await storage.smallPhoto(of: coat) }
+    }
 }

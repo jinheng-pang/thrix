@@ -8,6 +8,8 @@ struct CollectionTests {
     /// Where the phone keeps its copy of the collection.
     private let folder: URL
     private let store = FakeItemStore()
+    /// What the phone's clock says.
+    private let clock = Clock()
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -15,7 +17,10 @@ struct CollectionTests {
 
     /// Opening the collection, as when the app opens.
     private func open() -> ItemCollection {
-        ItemCollection(copy: PhoneCopy(folder: folder), fetchItems: store.fetch, saveItems: store.save)
+        ItemCollection(
+            copy: PhoneCopy(folder: folder), fetchItems: store.fetch, saveItems: store.save,
+            downloadPhoto: store.download, isSignedIn: { [store] in store.isSignedIn },
+            now: { [clock] in clock.now })
     }
 
     private func saved(daysAgo: Double, batch: UUID = UUID(), position: Int = 0) -> SavedItem {
@@ -175,13 +180,77 @@ struct CollectionTests {
 
     // MARK: Photos and wiping
 
-    @Test func aPhotoThatIsntOnThePhoneIsBlank() async {
-        store.items = [saved(daysAgo: 1)]
+    /// An item on AWS with a link to its photo, as it comes in the list.
+    private func withPhoto(link: String = "https://s3.example.com/one") -> SavedItem {
+        let item = saved(daysAgo: 1)
+        let linked = SavedItem(
+            id: item.id, batch: item.batch, loggedAt: item.loggedAt, position: 0,
+            mainPhoto: item.mainPhoto, smallPhoto: URL(string: link)!, extraPhotos: [], notes: "")
+        store.photos[linked.smallPhoto!] = Self.jpeg
+        return linked
+    }
+
+    private static let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 40))
+        .image { _ in }.jpegData(compressionQuality: 0.8)!
+
+    private func firstItem(_ collection: ItemCollection) -> Item? {
+        if case .loaded(let items) = collection.state { items.first } else { nil }
+    }
+
+    @Test func downloadsAPhotoThatIsntOnThePhone() async throws {
+        store.items = [withPhoto()]
         let collection = open()
         await collection.load()
-        guard case .loaded(let items) = collection.state else { return }
+        let item = try #require(firstItem(collection))
 
-        #expect(await collection.photo(of: items[0]) == nil)
+        #expect(await collection.photo(of: item) != nil)
+
+        // And keeps it for offline.
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(await nextTime.photo(of: item) != nil)
+    }
+
+    @Test func aPhotoThatCantBeDownloadedIsBlank() async throws {
+        store.items = [withPhoto()]
+        let collection = open()
+        await collection.load()
+        let item = try #require(firstItem(collection))
+        store.isOffline = true
+
+        #expect(await collection.photo(of: item) == nil)
+    }
+
+    @Test func doesntKeepAPhotoThatArrivesAfterSigningOut() async throws {
+        store.items = [withPhoto()]
+        let collection = open()
+        await collection.load()
+        let item = try #require(firstItem(collection))
+        store.beforeDownloading = { [store] in store.isSignedIn = false }
+
+        #expect(await collection.photo(of: item) == nil)
+        store.isSignedIn = true
+        store.isOffline = true
+        #expect(await collection.photo(of: item) == nil)
+    }
+
+    @Test func getsNewLinksOnceTheOldOnesRunOut() async throws {
+        let old = withPhoto(link: "https://s3.example.com/old")
+        store.items = [old]
+        let collection = open()
+        await collection.load()
+        let item = try #require(firstItem(collection))
+        // The links last an hour.
+        store.photos = [:]
+        store.items = [withPhoto(link: "https://s3.example.com/new")].map { new in
+            SavedItem(
+                id: old.id, batch: old.batch, loggedAt: old.loggedAt, position: 0,
+                mainPhoto: old.mainPhoto, smallPhoto: new.smallPhoto, extraPhotos: [], notes: "")
+        }
+        clock.now += 56 * 60
+
+        #expect(await collection.photo(of: item) != nil)
     }
 
     @Test func keepsWorkingAfterTheCopyIsWiped() async throws {
@@ -200,10 +269,21 @@ struct CollectionTests {
     }
 }
 
+/// What time it is, as tests set it.
+@MainActor
+private final class Clock {
+    var now = Date(timeIntervalSince1970: 1_797_000_000)
+}
+
 /// Where items are kept on AWS.
 @MainActor
 private final class FakeItemStore {
     var isOffline = false
+    var isSignedIn = true
+    /// Small photos, by the links that download them.
+    var photos: [URL: Data] = [:]
+    /// Runs once, while a photo downloads.
+    var beforeDownloading: (() -> Void)?
     /// Takes as long as it can to answer.
     var isSlow = false
     var items: [SavedItem] = []
@@ -212,6 +292,16 @@ private final class FakeItemStore {
         if isSlow { try await Task.sleep(for: .seconds(999)) }
         if isOffline { throw URLError(.notConnectedToInternet) }
         return items
+    }
+
+    func download(_ item: SavedItem) async throws -> Data {
+        beforeDownloading?()
+        beforeDownloading = nil
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        guard let link = item.smallPhoto, let photo = photos[link] else {
+            throw ItemStorage.Refusal.status(403)
+        }
+        return photo
     }
 
     /// Keeps the batch, as AWS would, logged an hour after the newest item.

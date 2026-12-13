@@ -236,7 +236,9 @@ private extension ItemCollection {
     static func preview(
         fetchItems: @escaping @MainActor () async throws -> [SavedItem]
     ) -> ItemCollection {
-        ItemCollection(copy: SampleItems.copy(), fetchItems: fetchItems, saveItems: { _, _ in })
+        ItemCollection(
+            copy: SampleItems.copy(), fetchItems: fetchItems, saveItems: { _, _ in },
+            downloadPhoto: { _ in throw LoadingError() }, isSignedIn: { true })
     }
 }
 

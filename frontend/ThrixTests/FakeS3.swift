@@ -24,6 +24,7 @@ final class FakeS3 {
 
     func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         if offline { throw URLError(.notConnectedToInternet) }
+        if request.httpMethod == "GET" { return download(request) }
         posts.append(request)
         let form = Self.form(request)
         if let key = form.fields["key"], failingKeys.contains(key) {
@@ -43,6 +44,17 @@ final class FakeS3 {
         files[key] = file
         arrivals.append(key)
         return respond(to: request, 204)
+    }
+
+    /// A file, by a link the backend made: the bucket's address and the file's key.
+    private func download(_ request: URLRequest) -> (Data, URLResponse) {
+        let bucket = FakeS3.url.path()
+        let key = String(request.url!.path().dropFirst(bucket.count + 1))
+        guard request.url!.host() == FakeS3.url.host(), let file = files[key] else {
+            return respond(to: request, 403)
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (file, response)
     }
 
     /// Whether a copy of a photo has arrived, as the backend would look for it.

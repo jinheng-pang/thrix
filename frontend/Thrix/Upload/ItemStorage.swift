@@ -93,6 +93,16 @@ struct ItemStorage {
         return items
     }
 
+    /// Downloads an item's small main photo, by the link it was fetched with. Throws
+    /// `Refusal.status(403)` once the link has run out.
+    func smallPhoto(of item: SavedItem) async throws -> Data {
+        guard let link = item.smallPhoto else { throw Refusal.status(404) }
+        let (data, response) = try await sendToS3(URLRequest(url: link, timeoutInterval: 30))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Refusal.status(status) }
+        return data
+    }
+
     // MARK: Steps
 
     private func uploadLinks(_ path: String, _ body: SaveBody) async throws -> [UploadLink] {
