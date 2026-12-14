@@ -27,9 +27,19 @@ struct MapArea: Equatable, Sendable {
             longitudeSpan: max((east - west) * margin, smallestSpan))
     }
 
+    /// The area centred on `centre` that also shows every spot, with room around them.
+    static func around(_ centre: Spot, showing spots: [Spot]) -> MapArea {
+        let latitudeReach = spots.map { abs($0.latitude - centre.latitude) }.max() ?? 0
+        let longitudeReach = spots.map { abs($0.longitude - centre.longitude) }.max() ?? 0
+        return MapArea(
+            centre: centre,
+            latitudeSpan: max(latitudeReach * 2 * margin, smallestSpan),
+            longitudeSpan: max(longitudeReach * 2 * margin, smallestSpan))
+    }
+
     var region: MKCoordinateRegion {
         MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: centre.latitude, longitude: centre.longitude),
+            center: centre.coordinate,
             span: MKCoordinateSpan(latitudeDelta: latitudeSpan, longitudeDelta: longitudeSpan))
     }
 }

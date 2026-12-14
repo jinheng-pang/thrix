@@ -92,6 +92,8 @@ struct Spot: Hashable, Sendable {
     let latitude: Double
     let longitude: Double
 
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
+
     /// In metres, along the ground.
     func distance(to other: Spot) -> CLLocationDistance {
         CLLocation(latitude: latitude, longitude: longitude)

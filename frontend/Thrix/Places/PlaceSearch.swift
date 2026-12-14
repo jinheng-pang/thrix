@@ -112,8 +112,8 @@ final class PlaceSearch {
     private func mapRows(_ found: [MapPlace]) -> [PlaceRow] {
         let listed = shownPlaces.map(\.place)
         var seen = Set<MapPlace>()
-        let new = found.filter { $0.match(in: listed) == nil && seen.insert($0).inserted }
-        return new.prefix(Self.mostRows).map { place in
+        let unique = found.filter { $0.match(in: listed) == nil && seen.insert($0).inserted }
+        return unique.prefix(Self.mostRows).map { place in
             PlaceRow(
                 name: place.name,
                 detail: PlaceText.detail(hauls: nil, area: place.area, distance: distance(to: place.spot)),
@@ -132,7 +132,7 @@ final class PlaceSearch {
 
     /// What VoiceOver says the map shows, such as "Map: you, with 4 places around you".
     var mapLabel: String {
-        let count = pins.count == 1 ? "1 place" : "\(pins.count) places"
+        let count = counted(pins.count, "place")
         guard here != nil else { return "Map: \(pins.isEmpty ? "no places" : count)" }
         return pins.isEmpty ? "Map: you" : "Map: you, with \(count) around you"
     }
@@ -143,14 +143,16 @@ final class PlaceSearch {
     }
 
     /// Brings the map up to date with the list, unless Apple Maps is still being searched.
-    /// Then it shows where it was, or you, if it hasn't shown anywhere yet.
-    private func settle() {
+    /// Then it shows where it was, or you, if it hasn't shown anywhere yet. Either way, a
+    /// selection goes as soon as its row leaves the list.
+    private func updateMap() {
+        let listed = yourRows + (mapSection?.rows ?? [])
+        if !listed.contains(where: { $0.id == selected }) { selected = nil }
         guard mapSection?.content != .searching else {
             if area == nil { area = startArea }
             return
         }
-        pins = yourRows + (mapSection?.rows ?? [])
-        if selectedRow == nil { selected = nil }
+        pins = listed
         if query.isEmpty {
             area = startArea ?? area
         } else if let results = MapArea.fitting(pins.map(\.spot)) {
@@ -163,7 +165,7 @@ final class PlaceSearch {
     /// places far away can be off the map.
     private var startArea: MapArea? {
         guard let here else { return places.first.flatMap { MapArea.fitting([$0.place.spot]) } }
-        return MapArea.fitting([here] + (mapSection?.rows ?? []).map(\.spot))
+        return MapArea.around(here, showing: (mapSection?.rows ?? []).map(\.spot))
     }
 
     // MARK: What it does
@@ -176,9 +178,9 @@ final class PlaceSearch {
         await findHere()
         isOpen = true
         // Shows you straight away, while Near you is searched.
-        settle()
+        updateMap()
         if query.isEmpty { await searchNearby() }
-        settle()
+        updateMap()
     }
 
     /// When the page comes back, as from Settings: if location was turned on or off, it
@@ -191,7 +193,7 @@ final class PlaceSearch {
         nearby = nil
         await findHere()
         if query.isEmpty { await searchNearby() } else { await searchMap(for: query) }
-        settle()
+        updateMap()
     }
 
     /// Filters your places straight away, and searches Apple Maps after a pause. Typing
@@ -202,14 +204,15 @@ final class PlaceSearch {
         if query.isEmpty {
             // Near you, if it was skipped while typing, or tried again if it didn't work.
             if isOpen, nearby == nil || nearby == .failed { await searchNearby() }
-            settle()
+            updateMap()
             return
         }
         typed = .searching
+        updateMap()
         do { try await pause() } catch { return }
         if Task.isCancelled { return }
         await searchMap(for: query)
-        settle()
+        updateMap()
     }
 
     /// The place a row stands for. One on the map that's one of your places is that place,

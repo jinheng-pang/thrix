@@ -129,14 +129,18 @@ struct PlaceMapTests {
         #expect(search.selectedRow == nil)
     }
 
-    @Test func aSearchWithoutTheSelectedPlaceClearsIt() async {
+    @Test func typingClearsTheSelectionOnceItsRowIsGone() async {
         map.found["op shop"] = [Self.found("Salvos Stores", at: Self.spot(north: 600))]
         map.found["savers"] = [Self.found("Savers Coburg", at: Self.spot(north: 3_400))]
         let search = await open()
         search.select(search.pins.first?.id)
+        var whileSearching: PlaceRow.Target?? = .none
+        map.whileSearching = { whileSearching = .some(search.selected) }
 
         await search.type("savers")
 
+        // Its row went as soon as Near you made way for the search, so its button did too.
+        #expect(whileSearching == .some(nil))
         #expect(search.selected == nil)
     }
 
@@ -188,10 +192,12 @@ struct PlaceMapTests {
 
         let search = await open([Self.yours("Camberwell Sunday Market", at: Self.spot(north: -9_800, east: 9_000))])
 
-        // Your place far away is off the map.
-        #expect(search.area == MapArea.fitting([
-            Self.here, Self.spot(north: 600, east: -300), Self.spot(north: -2_000, east: 1_000),
-        ]))
+        // Centred on you, reaching the furthest place each way: 2 km south and 1 km east,
+        // half as much again. Your place far away is off the map.
+        let area = search.area
+        #expect(area?.centre == Self.here)
+        #expect(abs((area?.latitudeSpan ?? 0) - 2 * 2_000 / 111_195 * 1.5) < 1e-9)
+        #expect(abs((area?.longitudeSpan ?? 0) - 2 * 1_000 / 88_000 * 1.5) < 1e-9)
     }
 
     @Test func opensOnYouAloneWhenNothingsNearYou() async {

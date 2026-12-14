@@ -21,7 +21,7 @@ extension MapSearch {
             request.resultTypes = .pointOfInterest
             if let near {
                 request.region = MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: near.latitude, longitude: near.longitude),
+                    center: near.coordinate,
                     latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
             }
             let search = MKLocalSearch(request: request)

@@ -252,7 +252,7 @@ private struct PlaceRows: View {
                 Button { onPick(row) } label: {
                     HStack(spacing: 12) {
                         Circle()
-                            .fill(isSelected ? Color.pin : icon == .yours ? Color.ink : .well)
+                            .fill(iconFill(isSelected: isSelected))
                             .frame(width: 38, height: 38)
                             .overlay {
                                 Image(systemName: icon == .yours ? "mappin" : "storefront")
@@ -276,6 +276,12 @@ private struct PlaceRows: View {
                 .id(row.id)
             }
         }
+    }
+
+    /// Red when its pin is tapped, else black for your places and grey for the map's.
+    private func iconFill(isSelected: Bool) -> Color {
+        if isSelected { return .pin }
+        return icon == .yours ? .ink : .well
     }
 }
 
