@@ -129,12 +129,8 @@ export function readHaul(body: string | undefined, now = new Date()): HaulChoice
     return { id: haul.id, place, date: haul.date };
   }
   if (typeof haul.name !== "string") return { problem: "A new haul needs a name or a place" };
-  const name = haul.name.trim();
-  if (name === "") return { problem: "A haul's name can't be blank" };
-  if (characters(name) > LIMITS.haulName) {
-    return { problem: `A haul's name can't be over ${LIMITS.haulName} characters` };
-  }
-  if (isMultiline(name)) return { problem: "A haul's name must be one line" };
+  const name = readName(haul.name, "A haul's", LIMITS.haulName);
+  if (typeof name !== "string") return name;
   return { id: haul.id, name, date: haul.date };
 }
 
@@ -145,12 +141,8 @@ function readPlace(place: any): NewPlace | { problem: string } {
   }
   const { latitude, longitude, source, appleId } = place;
   if (typeof place.name !== "string") return { problem: "A place needs a name" };
-  const name = place.name.trim();
-  if (name === "") return { problem: "A place's name can't be blank" };
-  if (characters(name) > LIMITS.placeName) {
-    return { problem: `A place's name can't be over ${LIMITS.placeName} characters` };
-  }
-  if (isMultiline(name)) return { problem: "A place's name must be one line" };
+  const name = readName(place.name, "A place's", LIMITS.placeName);
+  if (typeof name !== "string") return name;
   if (!isBetween(latitude, 90) || !isBetween(longitude, 180)) {
     return { problem: "A place needs a latitude from -90 to 90 and a longitude from -180 to 180" };
   }
@@ -163,10 +155,19 @@ function readPlace(place: any): NewPlace | { problem: string } {
   if (appleId !== undefined) {
     if (source !== "apple") return { problem: "Only a place from Apple Maps has an Apple ID" };
     if (typeof appleId !== "string" || appleId === "" || appleId.length > LIMITS.appleId) {
-      return { problem: "A place's Apple ID must be text" };
+      return { problem: `A place's Apple ID must be text of up to ${LIMITS.appleId} characters` };
     }
   }
   return { id: place.id, name, latitude, longitude, area, source, ...(appleId !== undefined && { appleId }) };
+}
+
+/** A name trimmed, or what's wrong with it: blank, too long or not one line. */
+function readName(text: string, whose: string, limit: number): string | { problem: string } {
+  const name = text.trim();
+  if (name === "") return { problem: `${whose} name can't be blank` };
+  if (characters(name) > limit) return { problem: `${whose} name can't be over ${limit} characters` };
+  if (isMultiline(name)) return { problem: `${whose} name must be one line` };
+  return name;
 }
 
 /** Whether it's a number from -`limit` to `limit`. */
@@ -238,6 +239,7 @@ function characters(text: string): number {
   return [...new Intl.Segmenter().segment(text)].length;
 }
 
+/** Whether it has a line break in it. */
 function isMultiline(text: string): boolean {
   return /[\n\r\u2028\u2029]/.test(text);
 }

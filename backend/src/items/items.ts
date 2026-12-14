@@ -115,7 +115,7 @@ export class Items {
     }
 
     const loggedAt = before?.loggedAt ?? new Date().toISOString();
-    // After every item the batch has had, so none share a place.
+    // After every item the batch has had, so no two share a position.
     const first = (before?.items.length ?? 0) + (before?.deleted?.length ?? 0);
     const saved: Item[] = added.map((item, index) => ({
       ...item,
@@ -182,8 +182,9 @@ export class Items {
     );
     const all = [...earlier.filter((item) => item !== undefined), ...saved];
     if (haul.itemCount <= 0) return { saved: all };
-    const at = place?.after ?? (haul.place === undefined ? undefined : await this.place(account, haul.place));
-    return { saved: all, haul, ...(at && { place: at }) };
+    const haulPlace =
+      place?.after ?? (haul.place === undefined ? undefined : await this.place(account, haul.place));
+    return { saved: all, haul, ...(haulPlace && { place: haulPlace }) };
   }
 
   /** One of the account's hauls, if it has it. */
@@ -207,12 +208,12 @@ export class Items {
    * A haul with no items left is removed, and one that wasn't there is made.
    */
   private countWrite(account: string, after: Haul, before: Haul | undefined): Writes[number] {
-    return this.counted(`haul#${after.id}`, account, "itemCount", after, before?.itemCount);
+    return this.counted(account, `haul#${after.id}`, "itemCount", after, before?.itemCount);
   }
 
   /** The same for a place and how many hauls it has. Only its count ever changes. */
   private placeWrite(account: string, after: Place, before: Place | undefined): Writes[number] {
-    return this.counted(`place#${after.id}`, account, "haulCount", after, before?.haulCount);
+    return this.counted(account, `place#${after.id}`, "haulCount", after, before?.haulCount);
   }
 
   /**
@@ -220,8 +221,8 @@ export class Items {
    * A row that counts nothing is removed, and one that wasn't there is made.
    */
   private counted<Count extends string>(
-    sk: string,
     account: string,
+    sk: string,
     count: Count,
     after: { [key in Count]: number },
     before: number | undefined,
@@ -404,20 +405,23 @@ export class Items {
     const items = (Items ?? []).map(toItem);
     if (next) return { items, next };
     // Every haul and place comes with the last page.
-    const [hauls, places] = await Promise.all([this.all(account, "haul#"), this.all(account, "place#")]);
+    const [hauls, places] = await Promise.all([
+      this.rowsStartingWith(account, "haul#"),
+      this.rowsStartingWith(account, "place#"),
+    ]);
     return { items, hauls: hauls.map(toHaul), places: places.map(toPlace) };
   }
 
-  /** All of the account's rows whose sort keys start with `kind`. */
-  private async all(account: string, kind: string): Promise<Record<string, unknown>[]> {
+  /** All of the account's rows whose sort keys start with `prefix`, such as "haul#". */
+  private async rowsStartingWith(account: string, prefix: string): Promise<Record<string, unknown>[]> {
     const rows: Record<string, unknown>[] = [];
     let start: Record<string, unknown> | undefined;
     do {
       const { Items, LastEvaluatedKey } = await this.db.send(
         new QueryCommand({
           TableName: this.table,
-          KeyConditionExpression: "account = :account AND begins_with(sk, :kind)",
-          ExpressionAttributeValues: { ":account": account, ":kind": kind },
+          KeyConditionExpression: "account = :account AND begins_with(sk, :prefix)",
+          ExpressionAttributeValues: { ":account": account, ":prefix": prefix },
           ExclusiveStartKey: start,
         }),
       );
