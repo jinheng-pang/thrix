@@ -341,6 +341,35 @@ struct CollectionTests {
         #expect(collection.hauls == [FakeItemStore.market])
     }
 
+    @Test func aHaulsItemsComeInTheItemsOrder() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let batch = UUID()
+        let older = saved(daysAgo: 3, haul: vinted)
+        let secondPicked = saved(daysAgo: 1, batch: batch, position: 1, haul: vinted)
+        let firstPicked = saved(daysAgo: 1, batch: batch, position: 0, haul: vinted)
+        store.items = [older, saved(daysAgo: 2), secondPicked, firstPicked]
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.haul(vinted.id) == vinted.counting(3))
+        #expect(collection.items(in: vinted.id).map(\.id) == [firstPicked.id, secondPicked.id, older.id])
+    }
+
+    @Test func aHaulGoneOnAnotherPhoneIsNoLongerThere() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        store.items = [saved(daysAgo: 1), saved(daysAgo: 2, haul: vinted)]
+        let collection = open()
+        await collection.load()
+
+        store.items.removeAll { $0.haul == vinted.id }
+        await collection.load()
+
+        #expect(collection.haul(vinted.id) == nil)
+        #expect(collection.items(in: vinted.id).isEmpty)
+    }
+
     @Test func aRemovedHaulGoesWhenSavingFindsIt() async throws {
         let vinted = haul("Vinted", day: 10)
         store.hauls.append(vinted)

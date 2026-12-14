@@ -34,13 +34,17 @@ extension Item {
 
     /// What VoiceOver says for its tile, such as "Item from Savers Brunswick, Sat 12 Dec".
     func spokenLabel(today: HaulDate) -> String {
-        let said = if let haulName, let haulDate {
-            "Item from \(haulName), \(haulDate.label(today: today))"
-        } else {
-            "Item logged \(loggedAt.formatted(date: .long, time: .omitted))"
-        }
-        return said + (isPrettifying ? ", prettifying" : "")
+        guard let haulName, let haulDate else { return loggedLabel }
+        return "Item from \(haulName), \(haulDate.label(today: today))" + prettifying
     }
+
+    /// What VoiceOver says for its tile where its haul is already on the screen, such as
+    /// "Item logged December 12, 2026".
+    var loggedLabel: String {
+        "Item logged \(loggedAt.formatted(date: .long, time: .omitted))" + prettifying
+    }
+
+    private var prettifying: String { isPrettifying ? ", prettifying" : "" }
 }
 
 /// All the items in one account, newest haul date first. The phone keeps a copy, so it shows straight
@@ -195,6 +199,17 @@ final class ItemCollection {
             ($0.haul.date, $0.newest?.loggedAt ?? .distantPast)
                 > ($1.haul.date, $1.newest?.loggedAt ?? .distantPast)
         }
+    }
+
+    /// One haul as the collection has it now. Nil once it's gone, which it is with its last
+    /// item.
+    func haul(_ id: UUID) -> Haul? {
+        hauls.first { $0.id == id }
+    }
+
+    /// One haul's items, in the collection's order.
+    func items(in haulID: UUID) -> [Item] {
+        items.filter { $0.haul == haulID }
     }
 
     /// The day it is where the phone is, which haul dates are shown against.
