@@ -63,8 +63,15 @@ export interface Haul {
   itemCount: number;
 }
 
+/** A haul the app made, sent with the first batch that goes into it. */
+export type NewHaul = Omit<Haul, "itemCount">;
+
 /** The haul a batch goes into, as the app sends it: one already saved, or a new one. */
-export type HaulChoice = { id: string } | Omit<Haul, "itemCount">;
+export type HaulChoice = { id: string } | NewHaul;
+
+export function isNewHaul(haul: HaulChoice): haul is NewHaul {
+  return "name" in haul;
+}
 
 /**
  * The haul a batch is sent with, or what's wrong with it. A new one's name is trimmed,

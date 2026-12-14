@@ -2,11 +2,15 @@ import { DeleteObjectsCommand, ListObjectsV2Command, type S3Client } from "@aws-
 import { BatchWriteCommand, type DynamoDBDocumentClient, paginateScan } from "@aws-sdk/lib-dynamodb";
 
 /** Where the wipe deletes from. The Prettify cap counts are in another table, which it leaves. */
-export interface WipePlaces {
+export interface WipeTargets {
   items: string;
   jobs: string;
   photos: string;
 }
+
+/** Each table's key attributes. */
+const ITEM_KEYS = "account, sk";
+const JOB_KEYS = "id";
 
 /** What each kind of item row's sort key starts with (see src/items/items.ts). */
 const KINDS = { "item#": "items", "batch#": "batches", "day#": "day counts", "haul#": "hauls" } as const;
@@ -20,7 +24,7 @@ export class Wipe {
   constructor(
     private readonly db: DynamoDBDocumentClient,
     private readonly s3: S3Client,
-    private readonly places: WipePlaces,
+    private readonly targets: WipeTargets,
   ) {}
 
   /** How many of each kind it will delete. */
@@ -28,23 +32,23 @@ export class Wipe {
     const counts: Record<string, number> = Object.fromEntries(
       [...Object.values(KINDS), "other item rows", "Prettify jobs", "photos"].map((kind) => [kind, 0]),
     );
-    for await (const { sk } of this.rows(this.places.items)) {
+    for await (const { sk } of this.rows(this.targets.items, ITEM_KEYS)) {
       const prefix = Object.keys(KINDS).find((start) => String(sk).startsWith(start));
       counts[prefix ? KINDS[prefix as keyof typeof KINDS] : "other item rows"]++;
     }
-    for await (const _ of this.rows(this.places.jobs)) counts["Prettify jobs"]++;
+    for await (const _ of this.rows(this.targets.jobs, JOB_KEYS)) counts["Prettify jobs"]++;
     for await (const keys of this.photos()) counts.photos += keys.length;
     return counts;
   }
 
   /** Deletes it all. */
   async run(): Promise<void> {
-    await this.deleteRows(this.places.items);
-    await this.deleteRows(this.places.jobs);
+    await this.deleteRows(this.targets.items, ITEM_KEYS);
+    await this.deleteRows(this.targets.jobs, JOB_KEYS);
     for await (const keys of this.photos()) {
       const { Errors } = await this.s3.send(
         new DeleteObjectsCommand({
-          Bucket: this.places.photos,
+          Bucket: this.targets.photos,
           Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
         }),
       );
@@ -53,15 +57,15 @@ export class Wipe {
   }
 
   /** Every row of a table, as its keys only. */
-  private async *rows(table: string): AsyncGenerator<Record<string, unknown>> {
-    const key = table === this.places.items ? "account, sk" : "id";
-    const pages = paginateScan({ client: this.db }, { TableName: table, ProjectionExpression: key });
+  private async *rows(table: string, keys: string): AsyncGenerator<Record<string, unknown>> {
+    const pages = paginateScan({ client: this.db }, { TableName: table, ProjectionExpression: keys });
     for await (const { Items } of pages) yield* Items ?? [];
   }
 
-  private async deleteRows(table: string): Promise<void> {
+  /** Deletes every row of a table, 25 at a time, which is the most one request takes. */
+  private async deleteRows(table: string, keys: string): Promise<void> {
     let batch: Record<string, unknown>[] = [];
-    for await (const key of this.rows(table)) {
+    for await (const key of this.rows(table, keys)) {
       batch.push(key);
       if (batch.length === 25) {
         await this.deleteKeys(table, batch);
@@ -90,7 +94,7 @@ export class Wipe {
     let ContinuationToken: string | undefined;
     do {
       const page = await this.s3.send(
-        new ListObjectsV2Command({ Bucket: this.places.photos, ContinuationToken }),
+        new ListObjectsV2Command({ Bucket: this.targets.photos, ContinuationToken }),
       );
       pages.push((page.Contents ?? []).map(({ Key }) => Key!));
       ContinuationToken = page.NextContinuationToken;

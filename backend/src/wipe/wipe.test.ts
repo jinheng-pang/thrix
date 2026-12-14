@@ -6,7 +6,7 @@ import { FakeS3 } from "../testing/fake-s3";
 import { jpeg } from "../testing/prettify";
 import { Wipe } from "./wipe";
 
-/** Phase 1's test data, in all the places the wipe looks, and what it must leave alone. */
+/** Phase 1's test data, everywhere the wipe looks, and what it must leave alone. */
 async function phaseOne() {
   const client = new DynamoDBClient({
     endpoint: process.env.LOCAL_DYNAMODB,

@@ -1,7 +1,7 @@
 import { accountId, json } from "../http";
 import * as aws from "./aws";
 import { type BatchEvent, capReached, readBatch, readHaul, type Settings } from "./batch";
-import { type Items, notDeleted, type SavedBatch } from "./items";
+import { type Items, type SavedBatch, unsaved } from "./items";
 import { copiesOf, type ItemPhotos, type PhotoCopy } from "./photos";
 
 /** PUT /items/batches/{batch} */
@@ -14,8 +14,8 @@ export function saveHandler(items: Items, photos: ItemPhotos, settings: Settings
     const haul = readHaul(event.body);
     if ("problem" in haul) return json(400, { error: haul.problem });
 
-    // Items deleted since an earlier try won't be saved, so their photos aren't needed.
-    const copies = copiesOf(notDeleted(batch, await items.batch(account, id)));
+    // Only items an earlier try didn't save are saved now, so only their photos are needed.
+    const copies = copiesOf(unsaved(batch, await items.batch(account, id)));
     const missing = await photos.missing(account, copies);
     if (missing.length > 0) return json(409, { error: "Some photos haven't arrived", missing });
 
@@ -37,18 +37,13 @@ export function saveHandler(items: Items, photos: ItemPhotos, settings: Settings
       throw error;
     }
 
-    const saved = copiesOf(before?.items ?? []);
     if ("refused" in result) {
-      await photos.release(account, without(copies, saved));
+      await photos.release(account, without(copies, copiesOf(before?.items ?? [])));
       if (result.refused === "cap") return capReached(settings);
       if (result.refused === "removed") return haulRemoved(haul.id);
       return json(409, { error: "An item's ID belongs to another batch" });
     }
 
-    // The items are saved, so this mustn't turn into an error the app would retry.
-    await photos.remove(account, without(saved, copiesOf(result.saved))).catch((error) => {
-      console.error("Couldn't delete the photos of items a batch no longer has", error);
-    });
     return json(before ? 200 : 201, { items: result.saved, haul: result.haul });
   };
 }

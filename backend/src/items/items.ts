@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type DynamoDBDocumentClient, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { type Writes, writeTogether } from "../transactions";
-import { type Edit, type Haul, type HaulChoice, isId, type NewItem } from "./batch";
+import { type Edit, type Haul, type HaulChoice, isId, isNewHaul, type NewItem } from "./batch";
 
 const PAGE_SIZE = 100;
 
@@ -15,7 +15,7 @@ export interface Item extends NewItem {
   position: number;
 }
 
-/** What's kept about a saved batch, so saving it again can replace it. */
+/** What's kept about a saved batch, so saving it again only adds what it hasn't saved. */
 export interface SavedBatch {
   items: Pick<NewItem, "id" | "mainPhoto" | "extraPhotos">[];
   loggedAt: string;
@@ -27,10 +27,14 @@ export interface SavedBatch {
   version: string;
 }
 
-/** The items of a batch, leaving out any deleted since it was saved. */
-export function notDeleted<T extends Pick<NewItem, "id">>(items: T[], before: SavedBatch | undefined): T[] {
-  const deleted = new Set(before?.deleted?.map((id) => id.toLowerCase()));
-  return items.filter(({ id }) => !deleted.has(id.toLowerCase()));
+/**
+ * The items of a batch that an earlier try didn't save. Saving it again leaves the others
+ * as they are now, edited or moved, and those deleted since stay deleted.
+ */
+export function unsaved<T extends Pick<NewItem, "id">>(items: T[], before: SavedBatch | undefined): T[] {
+  const done = new Set([...(before?.items ?? []).map(({ id }) => id), ...(before?.deleted ?? [])]);
+  const lower = new Set([...done].map((id) => id.toLowerCase()));
+  return items.filter(({ id }) => !lower.has(id.toLowerCase()));
 }
 
 /** Why a save didn't happen. */
@@ -63,17 +67,19 @@ export class Items {
     return Item as SavedBatch | undefined;
   }
 
-  /** Whether saving `count` items in place of `before` stays within the daily cap. */
-  async fits(account: string, count: number, before: SavedBatch | undefined, cap: number) {
-    const added = addedBy(count, before);
-    if (added <= 0) return true;
+  /** Whether adding `added` items to the batch `before` stays within the daily cap. */
+  async fits(account: string, added: number, before: SavedBatch | undefined, cap: number) {
+    if (added === 0) return true;
     const { Item } = await this.db.send(
       new GetCommand({ TableName: this.table, Key: { account, sk: dayKey(before) } }),
     );
     return (Item?.used ?? 0) + added <= cap;
   }
 
-  /** Saves all of a batch's items or none, replacing `before`, the batch as it was. */
+  /**
+   * Saves all of a batch's new items or none. If an earlier try saved some (`before`), those
+   * are left as they are, and so is the haul it saved them in. Gives all the batch's items.
+   */
   async save(
     account: string,
     batch: string,
@@ -82,31 +88,40 @@ export class Items {
     before: SavedBatch | undefined,
     cap: number,
   ): Promise<{ saved: Item[]; haul?: Haul } | { refused: Refusal }> {
-    // Items deleted since an earlier try stay deleted.
-    items = notDeleted(items, before);
-    const loggedAt = before?.loggedAt ?? new Date().toISOString();
+    const added = unsaved(items, before);
     // Only what it adds counts, so trying again doesn't count twice.
-    const added = addedBy(items.length, before);
-    if (added > cap) return { refused: "cap" };
+    if (added.length > cap) return { refused: "cap" };
 
-    // Trying again keeps the haul it was first saved with. If that's gone, so are all
-    // of the batch's items, and it starts again in the one it's sent with.
-    const kept = before && (await this.haul(account, before.haul));
-    const existing = kept ?? (await this.haul(account, chosen.id));
-    if (!existing && !("name" in chosen)) return { refused: "removed" };
-    const haul: Haul = existing
-      ? { ...existing, itemCount: existing.itemCount + added }
-      : { ...(chosen as Omit<Haul, "itemCount">), itemCount: added };
-    const saved = items.map((item, position) => ({ ...item, batch, haul: haul.id, loggedAt, position }));
+    // If the haul it was first saved in is gone, so are all the items saved in it, and the
+    // new ones go in the one it's sent with.
+    const earlierHaul = before && (await this.haul(account, before.haul));
+    const existing = earlierHaul ?? (await this.haul(account, chosen.id));
+    let haul: Haul;
+    if (existing) haul = { ...existing, itemCount: existing.itemCount + added.length };
+    else if (isNewHaul(chosen)) haul = { ...chosen, itemCount: added.length };
+    else return { refused: "removed" };
+
+    const loggedAt = before?.loggedAt ?? new Date().toISOString();
+    // After every item the batch has had, so none share a place.
+    const first = (before?.items.length ?? 0) + (before?.deleted?.length ?? 0);
+    const saved: Item[] = added.map((item, index) => ({
+      ...item,
+      batch,
+      haul: haul.id,
+      loggedAt,
+      position: first + index,
+    }));
     const record: SavedBatch = {
-      items: items.map(({ id, mainPhoto, extraPhotos }) => ({ id, mainPhoto, extraPhotos })),
+      items: [...(before?.items ?? []), ...added].map(({ id, mainPhoto, extraPhotos }) => ({
+        id,
+        mainPhoto,
+        extraPhotos,
+      })),
       loggedAt,
       haul: haul.id,
       ...(before?.deleted && { deleted: before.deleted }),
       version: randomUUID(),
     };
-    const stays = new Set(items.map(({ id }) => id));
-    const removed = (before?.items ?? []).filter(({ id }) => !stays.has(id));
     // The batch is written first and the day's count second, so refusals can say which.
     const writes: Writes = [
       {
@@ -127,13 +142,8 @@ export class Items {
           TableName: this.table,
           Key: { account, sk: dayKey(before) },
           UpdateExpression: "ADD used :added",
-          // Taking items away always fits.
-          ...(added > 0
-            ? {
-                ConditionExpression: "attribute_not_exists(used) OR used <= :room",
-                ExpressionAttributeValues: { ":added": added, ":room": cap - added },
-              }
-            : { ExpressionAttributeValues: { ":added": added } }),
+          ConditionExpression: "attribute_not_exists(used) OR used <= :room",
+          ExpressionAttributeValues: { ":added": added.length, ":room": cap - added.length },
         },
       },
       this.countWrite(account, haul, existing),
@@ -141,13 +151,8 @@ export class Items {
         Put: {
           TableName: this.table,
           Item: { account, sk: `item#${item.id}`, ...item },
-          ConditionExpression: "attribute_not_exists(sk) OR #batch = :batch",
-          ExpressionAttributeNames: { "#batch": "batch" },
-          ExpressionAttributeValues: { ":batch": batch },
+          ConditionExpression: "attribute_not_exists(sk)",
         },
-      })),
-      ...removed.map(({ id }) => ({
-        Delete: { TableName: this.table, Key: { account, sk: `item#${id}` } },
       })),
     ];
     const refused = await writeTogether(this.db, writes);
@@ -155,7 +160,12 @@ export class Items {
     if (batchChanged || haulChanged) return { refused: "changed" };
     if (itemsTaken.some(Boolean)) return { refused: "taken" };
     if (overCap) return { refused: "cap" };
-    return { saved, ...(haul.itemCount > 0 && { haul }) };
+
+    const earlier = await Promise.all(
+      (before?.items ?? []).map(({ id }) => this.get(account, id, { consistent: true })),
+    );
+    const all = [...earlier.filter((item) => item !== undefined), ...saved];
+    return { saved: all, ...(haul.itemCount > 0 && { haul }) };
   }
 
   /** One of the account's hauls, if it has it. */
@@ -368,11 +378,6 @@ function toItem({ account, sk, ...item }: Record<string, unknown>): Item {
 
 function toHaul({ id, name, date, itemCount }: Record<string, unknown>): Haul {
   return { id, name, date, itemCount } as Haul;
-}
-
-/** How many more items saving `count` in place of `before` makes. */
-function addedBy(count: number, before: SavedBatch | undefined): number {
-  return count - (before?.items.length ?? 0);
 }
 
 /** The count a batch comes out of: the day it was first saved, such as "day#2026-12-13". */
