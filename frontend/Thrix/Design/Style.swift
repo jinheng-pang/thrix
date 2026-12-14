@@ -19,6 +19,8 @@ extension Color {
     /// Days and arrows that can't be picked.
     static let unavailable = Color(hex: 0xC4C2BD)
     static let danger = Color(hex: 0xB33525)
+    /// Map pins: the same red as `danger`, named for what it marks.
+    static let pin = Color(hex: 0xB33525)
     static let dangerOutline = Color(hex: 0xF0C9C2)
 
     private init(hex: UInt32) {

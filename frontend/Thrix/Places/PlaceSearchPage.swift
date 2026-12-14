@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// "Choose a place": your places, then shops and markets near you, or for what's typed.
-/// It's pushed from New haul, and hands the place it picks back.
+/// "Choose a place": a map, then your places and shops and markets near you, or for what's
+/// typed. It's pushed from New haul, and hands the place it picks back.
 struct PlaceSearchPage: View {
     let search: PlaceSearch
     let onPick: (Place) -> Void
@@ -18,17 +18,26 @@ struct PlaceSearchPage: View {
         VStack(spacing: 14) {
             header
             searchField
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    yourPlaces
-                    if search.showsLocationOff { locationOff }
-                    if let section = search.mapSection { mapSection(section) }
-                    notOnTheMap
+            // Until there's somewhere to show: you, one of your places or a search's results.
+            if search.area != nil { PlaceMapStrip(search: search, onPick: pick) }
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        yourPlaces
+                        if search.showsLocationOff { locationOff }
+                        if let section = search.mapSection { mapSection(section) }
+                        notOnTheMap
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
+                .scrollDismissesKeyboard(.immediately)
+                // A pin tapped on the map: its row comes into view.
+                .onChange(of: search.selected) {
+                    guard let selected = search.selected else { return }
+                    withAnimation { scroller.scrollTo(selected, anchor: .center) }
+                }
             }
-            .scrollDismissesKeyboard(.immediately)
         }
         .background(Color.paper)
         .foregroundStyle(Color.ink)
@@ -108,7 +117,7 @@ struct PlaceSearchPage: View {
         let rows = search.yourRows
         if !rows.isEmpty {
             PlaceSectionView(title: "Your places") {
-                PlaceRows(rows: rows, icon: .yours, onPick: pick)
+                PlaceRows(rows: rows, icon: .yours, selected: search.selected, onPick: pick)
             }
         }
     }
@@ -131,7 +140,7 @@ struct PlaceSearchPage: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 20)
             case .rows(let rows):
-                PlaceRows(rows: rows, icon: .map, onPick: pick)
+                PlaceRows(rows: rows, icon: .map, selected: search.selected, onPick: pick)
             }
         }
     }
@@ -174,7 +183,11 @@ struct PlaceSearchPage: View {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.line, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .frame(width: 38, height: 38)
-                    .overlay { Image(systemName: "mappin").font(.system(size: 16, weight: .semibold)) }
+                    .overlay {
+                        Image(systemName: "mappin")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.pin)
+                    }
                 HaulLines(name: "Not on the map?", detail: "Drop a pin and name it")
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
@@ -217,7 +230,7 @@ private struct PlaceSectionView<Content: View>: View {
     }
 }
 
-/// Places in a card, with a line between each.
+/// Places in a card, with a line between each. The one whose pin is tapped lights up.
 private struct PlaceRows: View {
     enum Icon {
         /// A white pin on black, for your places.
@@ -228,31 +241,39 @@ private struct PlaceRows: View {
 
     let rows: [PlaceRow]
     let icon: Icon
+    let selected: PlaceRow.Target?
     let onPick: (PlaceRow) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 if index > 0 { Color.hairline.frame(height: 1) }
+                let isSelected = row.id == selected
                 Button { onPick(row) } label: {
                     HStack(spacing: 12) {
                         Circle()
-                            .fill(icon == .yours ? Color.ink : .well)
+                            .fill(isSelected ? Color.pin : icon == .yours ? Color.ink : .well)
                             .frame(width: 38, height: 38)
                             .overlay {
                                 Image(systemName: icon == .yours ? "mappin" : "storefront")
                                     .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(icon == .yours ? .white : Color.ink)
+                                    .foregroundStyle(isSelected || icon == .yours ? .white : Color.ink)
                             }
                             .accessibilityHidden(true)
                         HaulLines(name: row.name, detail: row.detail)
                     }
                     .padding(.vertical, 8)
                     .frame(minHeight: 64)
+                    // Lit edge to edge of the card.
+                    .padding(.horizontal, 14)
+                    .background(isSelected ? Color.paper : .clear)
+                    .padding(.horizontal, -14)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .id(row.id)
             }
         }
     }
@@ -261,7 +282,8 @@ private struct PlaceRows: View {
 extension View {
     /// The white card place search and New haul put things in.
     fileprivate func placeCard() -> some View {
-        background(.white, in: .rect(cornerRadius: 20))
+        background(.white)
+            .clipShape(.rect(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.black.opacity(0.05)))
     }
 }
