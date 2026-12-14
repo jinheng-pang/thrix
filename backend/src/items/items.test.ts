@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { itemsEndpoint, newBatch, newHaul, type TestBatch, type TestChange } from "../testing/items";
+import {
+  itemsEndpoint,
+  newBatch,
+  newHaul,
+  newPlace,
+  placeHaul,
+  type TestBatch,
+  type TestChange,
+} from "../testing/items";
 
 type Endpoint = Awaited<ReturnType<typeof itemsEndpoint>>;
 
@@ -492,6 +500,21 @@ describe("Saving a batch with a haul", () => {
     ["a date that isn't a day", () => newBatch(1, { haul: newHaul("Vinnies", "2026-02-30") })],
     ["a date with a time", () => newBatch(1, { haul: newHaul("Vinnies", "2026-12-13T10:00:00Z") })],
     ["a date two days ahead", () => newBatch(1, { haul: newHaul("Vinnies", "2026-12-15") })],
+    ["a name and a place", () => newBatch(1, { haul: { ...placeHaul(), name: "Vinnies" } as any })],
+    ["a place and no date", () => newBatch(1, { haul: { id: randomUUID(), place: newPlace() } as any })],
+    ["a place that isn't an object", () => newBatch(1, { haul: { ...placeHaul(), place: "Vinnies" } as any })],
+    ["a place ID that isn't a UUID", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { id: "vinnies" })) })],
+    ["a place with a blank name", () => newBatch(1, { haul: placeHaul(newPlace("  ")) })],
+    ["a place name over 100 characters", () => newBatch(1, { haul: placeHaul(newPlace("a".repeat(101))) })],
+    ["a place name on two lines", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies\nCamberwell")) })],
+    ["a latitude over 90", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { latitude: 90.1 })) })],
+    ["a longitude under -180", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { longitude: -180.1 })) })],
+    ["coordinates that aren't numbers", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { latitude: "1" as any })) })],
+    ["no area", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { area: undefined as any })) })],
+    ["an area over 100 characters", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { area: "a".repeat(101) })) })],
+    ["a source that isn't Apple Maps or a pin", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { source: "google" as any })) })],
+    ["a pin with an Apple ID", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { source: "pin" })) })],
+    ["an Apple ID that isn't text", () => newBatch(1, { haul: placeHaul(newPlace("Vinnies", { appleId: 12 as any })) })],
   ];
 
   test.each(refused)("is refused with %s", async (_, make) => {
@@ -500,7 +523,25 @@ describe("Saving a batch with a haul", () => {
     const saved = await endpoint.log(make());
 
     expect(saved).toEqual({ httpStatus: 400, error: expect.any(String) });
-    expect(await endpoint.list()).toMatchObject({ items: [], hauls: [] });
+    expect(await endpoint.list()).toMatchObject({ items: [], hauls: [], places: [] });
+  });
+
+  test("trims a place's name and area", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace("  Vinnies ", { area: " Camberwell  " });
+
+    const saved = await endpoint.log(newBatch(1, { haul: placeHaul(place) }));
+
+    expect(saved.place).toMatchObject({ name: "Vinnies", area: "Camberwell" });
+  });
+
+  test("takes a place name of 100 characters, and coordinates at the edges", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace("👍🏽".repeat(100), { latitude: -90, longitude: 180 });
+
+    const saved = await endpoint.log(newBatch(1, { haul: placeHaul(place) }));
+
+    expect(saved.httpStatus).toBe(201);
   });
 
   test("takes tomorrow, so a day ahead of UTC is never refused", async () => {
@@ -538,12 +579,134 @@ describe("Saving a batch with a haul", () => {
   });
 });
 
-describe("Listing the collection", () => {
-  test("only has the account's own items", async () => {
+describe("Places", () => {
+  test("a new one is made with the haul it's sent with, which takes no name of its own", async () => {
     const endpoint = await itemsEndpoint();
-    await endpoint.log(newBatch(2), "mia");
+    const place = newPlace("Vinnies Camberwell");
+    const haul = placeHaul(place, "2026-12-12");
 
-    expect(await endpoint.list("leo")).toEqual({ httpStatus: 200, items: [], hauls: [] });
+    const saved = await endpoint.log(newBatch(2, { haul }));
+
+    expect(saved.httpStatus).toBe(201);
+    expect(saved.haul).toEqual({ id: haul.id, place: place.id, date: "2026-12-12", itemCount: 2 });
+    expect(saved.place).toEqual({ ...place, haulCount: 1 });
+    const listed = await endpoint.list();
+    expect(listed.hauls).toEqual([saved.haul]);
+    expect(listed.places).toEqual([saved.place]);
+  });
+
+  test("an existing one counts another haul, and keeps its details", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace("Vinnies Camberwell");
+    await endpoint.log(newBatch(1, { haul: placeHaul(place) }));
+
+    const renamed = { ...place, name: "Vinnies", latitude: 0, area: "" };
+    const saved = await endpoint.log(newBatch(1, { haul: placeHaul(renamed, "2026-12-13") }));
+
+    expect(saved.httpStatus).toBe(201);
+    expect(saved.place).toEqual({ ...place, haulCount: 2 });
+    expect((await endpoint.list()).places).toEqual([saved.place]);
+  });
+
+  test("is removed with its last haul, in the delete of that haul's last item", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace();
+    const first = newBatch(2, { haul: placeHaul(place) });
+    const second = newBatch(1, { haul: placeHaul(place) });
+    await endpoint.log(first);
+    await endpoint.log(second);
+
+    await endpoint.delete(second.items[0].id);
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 1 }]);
+
+    await endpoint.delete(first.items[0].id);
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 1 }]);
+
+    await endpoint.delete(first.items[1].id);
+    expect(await endpoint.list()).toMatchObject({ hauls: [], places: [] });
+  });
+
+  test("count a haul once, so a retried save doesn't count it twice", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace();
+    const batch = newBatch(2, { haul: placeHaul(place) });
+    await endpoint.log(batch);
+
+    const again = await endpoint.log(batch);
+    const more = await endpoint.log(newBatch(1, { haul: { id: batch.haul!.id } }));
+
+    expect(again).toMatchObject({ httpStatus: 200, place: { ...place, haulCount: 1 } });
+    expect(more).toMatchObject({ httpStatus: 201, place: { ...place, haulCount: 1 } });
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 1 }]);
+  });
+
+  test("a removed one comes back with the same ID when a new haul is sent with it", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace();
+    const first = newBatch(1, { haul: placeHaul(place) });
+    await endpoint.log(first);
+    // Its last haul went on another phone.
+    await endpoint.delete(first.items[0].id);
+
+    const saved = await endpoint.log(newBatch(1, { haul: placeHaul(place) }));
+
+    expect(saved.httpStatus).toBe(201);
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 1 }]);
+  });
+
+  test("isn't made by a retry of a batch whose items were all deleted", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1, { haul: placeHaul() });
+    await endpoint.log(batch);
+    await endpoint.delete(batch.items[0].id);
+
+    expect((await endpoint.log(batch)).httpStatus).toBe(200);
+    expect(await endpoint.list()).toMatchObject({ hauls: [], places: [] });
+  });
+
+  test("can be a custom pin, with no Apple ID and no area", async () => {
+    const endpoint = await itemsEndpoint();
+    const { appleId, ...pin } = newPlace("Nan's garage sale", { source: "pin", area: "" });
+
+    const saved = await endpoint.log(newBatch(1, { haul: placeHaul(pin) }));
+
+    expect(saved.httpStatus).toBe(201);
+    expect((await endpoint.list()).places).toEqual([{ ...pin, haulCount: 1 }]);
+  });
+
+  test("only counts in the account's own, so another account's ID makes a new one", async () => {
+    const endpoint = await itemsEndpoint();
+    const leos = newPlace("Leo's shop");
+    await endpoint.log(newBatch(1, { haul: placeHaul(leos) }), "leo");
+
+    const saved = await endpoint.log(newBatch(1, { haul: placeHaul({ ...leos, name: "Mia's shop" }) }), "mia");
+
+    expect(saved.httpStatus).toBe(201);
+    expect((await endpoint.list("mia")).places).toEqual([{ ...leos, name: "Mia's shop", haulCount: 1 }]);
+    expect((await endpoint.list("leo")).places).toEqual([{ ...leos, haulCount: 1 }]);
+  });
+
+  test("count right when hauls are made with one at the same moment", async () => {
+    const endpoint = await itemsEndpoint();
+    const place = newPlace();
+    const batches = [1, 2, 3].map(() => newBatch(1, { haul: placeHaul(place) }));
+    for (const batch of batches) {
+      const { uploads } = await endpoint.uploads(batch);
+      for (const upload of uploads) endpoint.upload(upload);
+    }
+
+    await Promise.all(batches.map((batch) => endpoint.save(batch)));
+
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 3 }]);
+  });
+});
+
+describe("Listing the collection", () => {
+  test("only has the account's own items, hauls and places", async () => {
+    const endpoint = await itemsEndpoint();
+    await endpoint.log(newBatch(2, { haul: placeHaul() }), "mia");
+
+    expect(await endpoint.list("leo")).toEqual({ httpStatus: 200, items: [], hauls: [], places: [] });
   });
 
   test("links to each small main photo for an hour", async () => {
@@ -568,9 +731,11 @@ describe("Listing the collection", () => {
     expect(first.items).toHaveLength(100);
     expect(second.items).toHaveLength(10);
     expect(second.next).toBeUndefined();
-    // Every haul comes with the last page only.
+    // Every haul and place comes with the last page only.
     expect(first.hauls).toBeUndefined();
+    expect(first.places).toBeUndefined();
     expect(second.hauls).toHaveLength(11);
+    expect(second.places).toEqual([]);
     const ids = [...first.items, ...second.items].map(({ id }: any) => id);
     expect(new Set(ids).size).toBe(110);
   });

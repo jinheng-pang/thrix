@@ -191,11 +191,12 @@ final class Batch {
         haulWasRemoved = false
     }
 
-    /// Makes a new haul and puts it in that. It's only saved with the batch.
-    func makeHaul(named name: String, on date: HaulDate) {
+    /// Makes a new haul, at a place or with a name, and puts it in that. The haul, and its
+    /// place if that's new, are only saved with the batch.
+    func makeHaul(_ origin: Haul.Origin, on date: HaulDate) {
         hasStartedHaul = true
-        let name = HaulName.toSave(name) ?? name
-        haul = ChosenHaul(haul: Haul(id: UUID(), name: name, date: date, itemCount: 0), isNew: true)
+        let origin: Haul.Origin = if case .named(let name) = origin { .named(HaulName.toSave(name) ?? name) } else { origin }
+        haul = ChosenHaul(haul: Haul(id: UUID(), origin: origin, date: date, itemCount: 0), isNew: true)
         haulWasRemoved = false
     }
 

@@ -74,7 +74,7 @@ struct HaulChoiceTests {
 
     @Test func aNewHaulIsChosenUntilAnotherIs() throws {
         let today = HaulDate(year: 2026, month: 12, day: 14)
-        batch.makeHaul(named: "  Gift from Mum ", on: today)
+        batch.makeHaul(.named("  Gift from Mum "), on: today)
 
         let new = try #require(batch.newHaul)
         #expect(new.name == "Gift from Mum")
@@ -82,7 +82,7 @@ struct HaulChoiceTests {
         #expect(new.itemCount == 0)
         #expect(batch.haul == ChosenHaul(haul: new, isNew: true))
 
-        batch.makeHaul(named: "Vinted", on: today)
+        batch.makeHaul(.named("Vinted"), on: today)
         #expect(batch.newHaul?.name == "Vinted")
         #expect(batch.newHaul?.id != new.id)
 
@@ -91,9 +91,21 @@ struct HaulChoiceTests {
         #expect(batch.haul?.isNew == false)
     }
 
+    @Test func aNewHaulAtAPlaceTakesItsName() throws {
+        let today = HaulDate(year: 2026, month: 12, day: 14)
+
+        batch.makeHaul(.place(.savers), on: today)
+
+        let new = try #require(batch.newHaul)
+        #expect(new.place == .savers)
+        #expect(new.name == "Savers Brunswick")
+        #expect(new.date == today)
+        #expect(batch.haul == ChosenHaul(haul: new, isNew: true))
+    }
+
     @Test func savesIntoTheChosenHaul() async {
         await passAll()
-        batch.makeHaul(named: "Vinted", on: HaulDate(year: 2026, month: 12, day: 14))
+        batch.makeHaul(.named("Vinted"), on: HaulDate(year: 2026, month: 12, day: 14))
 
         #expect(await batch.save())
 

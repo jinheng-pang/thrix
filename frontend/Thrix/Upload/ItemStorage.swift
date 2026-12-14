@@ -69,18 +69,24 @@ struct ItemStorage {
             struct Item: Decodable { let loggedAt: Date }
             let items: [Item]
             /// Not there if every item it saved has been deleted since.
-            let haul: Haul?
+            let haul: HaulRecord?
+            /// The haul's place, if it has one, as AWS keeps it.
+            let place: Place?
         }
         let saved = try SavedItem.decoder.decode(Saved.self, from: reply.data)
+        let chosen = batch.haul.haul
+        let places = [saved.place, chosen.place].compactMap { $0 }
         return BatchSaved(
             loggedAt: saved.items.first?.loggedAt ?? .now,
-            haul: saved.haul ?? batch.haul.haul.with(itemCount: 0))
+            haul: saved.haul?.haul(places: places) ?? chosen.with(itemCount: 0))
     }
 
-    /// Every item in the account's collection, in no particular order, and every haul.
+    /// Every item in the account's collection, in no particular order, and every haul, each
+    /// with its place if it has one.
     func collection() async throws -> CollectionOnAWS {
         var items: [SavedItem] = []
-        var hauls: [Haul] = []
+        var hauls: [HaulRecord] = []
+        var places: [Place] = []
         var after: String?
         repeat {
             let query = after.map { [URLQueryItem(name: "after", value: $0)] } ?? []
@@ -89,9 +95,10 @@ struct ItemStorage {
             let page = try SavedItem.decoder.decode(CollectionPage.self, from: reply.data)
             items += page.items.map(\.saved)
             hauls += page.hauls ?? []
+            places += page.places ?? []
             after = page.next
         } while after != nil
-        return CollectionOnAWS(items: items, hauls: hauls)
+        return CollectionOnAWS(items: items, hauls: hauls.compactMap { $0.haul(places: places) })
     }
 
     /// Downloads an item's small main photo, by the link it was fetched with. Throws
@@ -362,7 +369,9 @@ private struct CollectionPage: Decodable {
     /// Marks where the next page starts, if there may be one.
     let next: String?
     /// Every haul, with the last page.
-    let hauls: [Haul]?
+    let hauls: [HaulRecord]?
+    /// Every place, with the last page.
+    let places: [Place]?
 }
 
 /// The batch as the backend reads it.
@@ -374,11 +383,34 @@ private struct SaveBody: Encodable {
         let notes: String
     }
 
-    /// A new haul's name and date go with it, so it's made with the items.
+    /// A new haul's date, and its name or its place, go with it, so it's made with the
+    /// items. Its place is sent in full even if it's saved already, so one that's been
+    /// removed meanwhile is brought back.
     struct HaulBody: Encodable {
         let id: String
         let name: String?
+        let place: PlaceBody?
         let date: HaulDate?
+    }
+
+    struct PlaceBody: Encodable {
+        let id: String
+        let name: String
+        let latitude: Double
+        let longitude: Double
+        let area: String
+        let source: Place.Source
+        let appleId: String?
+
+        init(_ place: Place) {
+            id = place.id.text
+            name = place.name
+            latitude = place.latitude
+            longitude = place.longitude
+            area = place.area
+            source = place.source
+            appleId = place.appleId
+        }
     }
 
     let items: [Item]
@@ -386,9 +418,10 @@ private struct SaveBody: Encodable {
 
     init(_ batch: BatchToSave) {
         let chosen = batch.haul
+        let new = chosen.isNew ? chosen.haul : nil
         haul = HaulBody(
-            id: chosen.haul.id.text, name: chosen.isNew ? chosen.haul.name : nil,
-            date: chosen.isNew ? chosen.haul.date : nil)
+            id: chosen.haul.id.text, name: new.flatMap { $0.place == nil ? $0.name : nil },
+            place: new?.place.map(PlaceBody.init), date: new?.date)
         items = batch.items.map { item in
             Item(
                 id: item.id.text, mainPhoto: item.mainPhoto.id.text,

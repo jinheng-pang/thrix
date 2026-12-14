@@ -161,6 +161,87 @@ struct ItemStorageTests {
         }
     }
 
+    // MARK: Places
+
+    @Test func makesANewHaulAtAPlaceWithTheBatch() async throws {
+        let haul = ChosenHaul.new(at: .savers, date: HaulDate(year: 2026, month: 12, day: 12))
+
+        let saved = try await storage.save(try coatAndScarf(into: haul)) { _, _ in }
+
+        #expect(saved.haul == Haul(
+            id: haul.haul.id, place: .savers, date: HaulDate(year: 2026, month: 12, day: 12), itemCount: 2))
+        #expect(saved.haul.name == "Savers Brunswick")
+        #expect(try await storage.collection().hauls == [saved.haul])
+    }
+
+    @Test func sendsANewHaulsPlaceInFullWithNoName() async throws {
+        let haul = ChosenHaul.new(at: .savers)
+
+        try await storage.save(try coatAndScarf(into: haul)) { _, _ in }
+
+        let sent = try #require(phone.api.sentHauls.first)
+        #expect(sent["name"] == nil)
+        #expect(sent["date"] as? String == "2026-12-14")
+        let place = try #require(sent["place"] as? [String: Any])
+        #expect(place["id"] as? String == Place.savers.id.uuidString.lowercased())
+        #expect(place["name"] as? String == "Savers Brunswick")
+        #expect(place["latitude"] as? Double == -37.7679)
+        #expect(place["longitude"] as? Double == 144.9614)
+        #expect(place["area"] as? String == "Brunswick")
+        #expect(place["source"] as? String == "apple")
+        #expect(place["appleId"] as? String == "I5A2B")
+    }
+
+    @Test func sendsANamedHaulWithNoPlace() async throws {
+        try await storage.save(try coatAndScarf(into: .new(named: "Vinted"))) { _, _ in }
+
+        let sent = try #require(phone.api.sentHauls.first)
+        #expect(sent["name"] as? String == "Vinted")
+        #expect(sent["place"] == nil)
+    }
+
+    @Test func sendsACustomPinWithNoAppleIDAndAnEmptyArea() async throws {
+        let saved = try await storage.save(try coatAndScarf(into: .new(at: .pin))) { _, _ in }
+
+        let place = try #require(phone.api.sentHauls.first?["place"] as? [String: Any])
+        #expect(place["source"] as? String == "pin")
+        #expect(place["area"] as? String == "")
+        #expect(place.keys.contains("appleId") == false)
+        #expect(saved.haul.place == .pin)
+    }
+
+    @Test func sendsAPlaceAlreadySavedInFullAgain() async throws {
+        try await storage.save(try coatAndScarf(into: .new(at: .savers))) { _, _ in }
+
+        try await storage.save(try coatAndScarf(into: .new(at: .savers))) { _, _ in }
+
+        let places = phone.api.sentHauls.compactMap { $0["place"] as? [String: Any] }
+        #expect(places.count == 2)
+        #expect(places.map { $0["name"] as? String } == ["Savers Brunswick", "Savers Brunswick"])
+        #expect(try await storage.collection().hauls.map(\.place) == [.savers, .savers])
+    }
+
+    @Test func addsToAHaulAtAPlaceByItsIDAlone() async throws {
+        let first = try await storage.save(try coatAndScarf(into: .new(at: .savers))) { _, _ in }
+
+        let second = try await storage.save(try coatAndScarf(into: .saved(first.haul))) { _, _ in }
+
+        #expect(phone.api.sentHauls.last?.keys.sorted() == ["id"])
+        #expect(second.haul == first.haul.with(itemCount: 4))
+    }
+
+    @Test func aPlaceKeepsTheDetailsAWSHasForIt() async throws {
+        try await storage.save(try coatAndScarf(into: .new(at: .savers))) { _, _ in }
+        // The same place, as another version of the app might have sent it.
+        let renamed = Place(
+            id: Place.savers.id, name: "Savers", latitude: 0, longitude: 0, area: "", source: .apple,
+            appleId: nil)
+
+        let saved = try await storage.save(try coatAndScarf(into: .new(at: renamed))) { _, _ in }
+
+        #expect(saved.haul.place == .savers)
+    }
+
     // MARK: The collection
 
     @Test func fetchesEverySavedItem() async throws {

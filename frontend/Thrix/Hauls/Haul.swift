@@ -2,12 +2,72 @@ import Foundation
 
 /// The items got on one day from one place, such as a shop or a market, or from somewhere
 /// with only a name, such as "Vinted". Every item is in one.
-struct Haul: Codable, Hashable, Identifiable, Sendable {
+struct Haul: Hashable, Identifiable, Sendable {
+    /// Where a haul is from: a place, whose name it takes, or a name of its own. Never both.
+    enum Origin: Hashable, Sendable {
+        case place(Place)
+        case named(String)
+    }
+
     let id: UUID
-    let name: String
+    let origin: Origin
     let date: HaulDate
     /// How many items it has. A haul with none left is removed.
     let itemCount: Int
+
+    init(id: UUID, name: String, date: HaulDate, itemCount: Int) {
+        self.init(id: id, origin: .named(name), date: date, itemCount: itemCount)
+    }
+
+    init(id: UUID, place: Place, date: HaulDate, itemCount: Int) {
+        self.init(id: id, origin: .place(place), date: date, itemCount: itemCount)
+    }
+
+    init(id: UUID, origin: Origin, date: HaulDate, itemCount: Int) {
+        self.id = id
+        self.origin = origin
+        self.date = date
+        self.itemCount = itemCount
+    }
+
+    /// What it's called: its place's name, or its own.
+    var name: String {
+        switch origin {
+        case .place(let place): place.name
+        case .named(let name): name
+        }
+    }
+
+    /// The place it's from, if it has one.
+    var place: Place? {
+        if case .place(let place) = origin { place } else { nil }
+    }
+}
+
+/// A haul as AWS and the phone copy keep it: with its place's ID, not the place itself.
+struct HaulRecord: Codable, Equatable, Sendable {
+    let id: UUID
+    let name: String?
+    let place: UUID?
+    let date: HaulDate
+    let itemCount: Int
+
+    init(_ haul: Haul) {
+        id = haul.id
+        name = haul.place == nil ? haul.name : nil
+        place = haul.place?.id
+        date = haul.date
+        itemCount = haul.itemCount
+    }
+
+    /// The haul, with its place from `places`. Nil if its place isn't there, or it has
+    /// neither a place nor a name.
+    func haul(places: [Place]) -> Haul? {
+        if let place {
+            return places.first { $0.id == place }.map { Haul(id: id, place: $0, date: date, itemCount: itemCount) }
+        }
+        return name.map { Haul(id: id, name: $0, date: date, itemCount: itemCount) }
+    }
 }
 
 /// The haul a batch is going into: one already saved, or a new one made on this phone,
@@ -20,7 +80,7 @@ struct ChosenHaul: Equatable, Sendable {
 extension Haul {
     /// The same haul with another count.
     func with(itemCount: Int) -> Haul {
-        Haul(id: id, name: name, date: date, itemCount: itemCount)
+        Haul(id: id, origin: origin, date: date, itemCount: itemCount)
     }
 
     /// Such as "Sat 12 Dec · 3 items", or "… 3 items so far" while more are being added.

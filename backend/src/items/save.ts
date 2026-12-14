@@ -44,7 +44,7 @@ export function saveHandler(items: Items, photos: ItemPhotos, settings: Settings
       return json(409, { error: "An item's ID belongs to another batch" });
     }
 
-    return json(before ? 200 : 201, { items: result.saved, haul: result.haul });
+    return json(before ? 200 : 201, { items: result.saved, haul: result.haul, place: result.place });
   };
 }
 

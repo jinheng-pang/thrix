@@ -14,8 +14,25 @@ import { signedIn } from "./accounts";
 import { FakeS3 } from "./fake-s3";
 import { jpeg } from "./prettify";
 
-/** The haul a batch goes into: just an ID for one already saved, or a new one. */
-export type TestHaul = { id: string } | { id: string; name: string; date: string };
+/** A place as the app sends it: from Apple Maps, or a custom pin. */
+export interface TestPlace {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  area: string;
+  source: "apple" | "pin";
+  appleId?: string;
+}
+
+/**
+ * The haul a batch goes into: just an ID for one already saved, or a new one with a name
+ * or a place.
+ */
+export type TestHaul =
+  | { id: string }
+  | { id: string; name: string; date: string }
+  | { id: string; place: TestPlace; date: string };
 
 export interface TestBatch {
   id: string;
@@ -26,6 +43,25 @@ export interface TestBatch {
 /** A haul made on the phone, as the app sends it with its first batch. */
 export function newHaul(name = "Vinnies", date = "2026-12-13") {
   return { id: randomUUID(), name, date };
+}
+
+/** A shop on Apple Maps, as the phone found it. */
+export function newPlace(name = "Vinnies Camberwell", more: Partial<TestPlace> = {}): TestPlace {
+  return {
+    id: randomUUID(),
+    name,
+    latitude: -37.8264,
+    longitude: 145.0587,
+    area: "Camberwell",
+    source: "apple",
+    appleId: "I6FD7682FE5A8F4D",
+    ...more,
+  };
+}
+
+/** A new haul at a place, as the app sends it with its first batch. */
+export function placeHaul(place = newPlace(), date = "2026-12-13") {
+  return { id: randomUUID(), place, date };
 }
 
 /**
