@@ -125,19 +125,7 @@ private struct HaulCardPhoto: View {
         ItemPhoto(item: item, photo: photo)
             .clipShape(.rect(cornerRadius: 18))
             .overlay(alignment: .topTrailing) {
-                if item.isPrettifying { PrettifyBadge().padding(8) }
+                if item.isPrettifying { PrettifyBadge(size: 22).padding(8) }
             }
-    }
-}
-
-/// A spinning badge on a photo being prettified.
-private struct PrettifyBadge: View {
-    var body: some View {
-        ProgressView()
-            .tint(.white)
-            .scaleEffect(0.55)
-            .frame(width: 22, height: 22)
-            .background(Color.ink, in: .circle)
-            .overlay(Circle().strokeBorder(.white, lineWidth: 2))
     }
 }

@@ -12,14 +12,19 @@ struct NewItemPicker: View {
     @State private var isPastPicking = false
     @State private var isDiscarding = false
 
-    init(collection: ItemCollection, onClose: @escaping () -> Void, onSaved: @escaping () -> Void) {
+    /// `haul` is where the batch starts, such as the haul whose page it was opened from.
+    /// Nil leaves that to the upload page.
+    init(
+        collection: ItemCollection, startingOn haul: Haul? = nil,
+        onClose: @escaping () -> Void, onSaved: @escaping () -> Void
+    ) {
         self.collection = collection
         self.onClose = onClose
         self.onSaved = onSaved
         _batch = State(
             initialValue: Batch(
                 loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check,
-                saveItems: { try await collection.save($0, progress: $1) }))
+                saveItems: { try await collection.save($0, progress: $1) }, startingOn: haul))
     }
 
     var body: some View {

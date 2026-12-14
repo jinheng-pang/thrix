@@ -7,10 +7,12 @@ struct MainView: View {
     @State private var collection: ItemCollection
     @State private var tab = Tab.collection
     @State private var jumpToTopCount = 0
-    @State private var openItems: [Item] = []
+    @State private var pages: [Page] = []
     @State private var isLogging = false
-    /// How many items have been deleted, so "Item deleted" shows after each.
+    /// How many items have been deleted with My collection or a haul page to go back to,
+    /// so "Item deleted" shows there after each.
     @State private var deletedCount = 0
+    @State private var haulPageDeletedCount = 0
 
     init(account: Account, collection: ItemCollection) {
         self.account = account
@@ -18,14 +20,13 @@ struct MainView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $openItems) {
+        NavigationStack(path: $pages) {
             // Both stay loaded, so each tab keeps its place.
             ZStack {
                 CollectionView(
                     collection: collection, jumpToTopCount: jumpToTopCount,
-                    onLogItem: { isLogging = true }, onOpen: { openItems = [$0] },
-                    // Opens the haul page, once that's built (#12).
-                    onOpenHaul: { _ in }
+                    onLogItem: { isLogging = true }, onOpen: { pages = [.item($0)] },
+                    onOpenHaul: { pages = [.haul($0.id)] }
                 )
                 .modifier(Shown(tab == .collection))
                 ProfileView(account: account)
@@ -46,17 +47,32 @@ struct MainView: View {
                     }
             }
             .toolbar(.hidden)
-            .navigationDestination(for: Item.self) { item in
-                ItemPage(collection: collection, opened: item) {
-                    // Back to the collection where it was, with the tile gone.
-                    openItems = []
-                    deletedCount += 1
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .item(let item):
+                    ItemPage(collection: collection, opened: item, onDeleted: showDeleted)
+                case .haul(let haul):
+                    HaulPage(
+                        collection: collection, haulID: haul, deletedCount: haulPageDeletedCount,
+                        onOpen: { pages.append(.item($0)) },
+                        // Back to My collection, on the Hauls view it was opened from.
+                        onGone: { pages = [] })
                 }
             }
         }
         .fullScreenCover(isPresented: $isLogging) {
             NewItemPicker(
                 collection: collection, onClose: { isLogging = false }, onSaved: showNewItems)
+        }
+    }
+
+    /// Back to where the deleted item was opened from, with its tile gone.
+    private func showDeleted() {
+        let after = pages.afterDeleting { collection.haul($0) != nil }
+        pages = after.pages
+        switch after.toast {
+        case .collection: deletedCount += 1
+        case .haulPage: haulPageDeletedCount += 1
         }
     }
 
@@ -69,31 +85,6 @@ struct MainView: View {
         tab = .collection
         jumpToTopCount += 1
         isLogging = false
-    }
-}
-
-/// Says an item was deleted, for four seconds, and VoiceOver reads it out.
-private struct DeletedToast: View {
-    @State private var isShown = true
-
-    var body: some View {
-        if isShown {
-            Label("Item deleted", systemImage: "checkmark")
-                .font(.manrope(14, .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(Color.ink, in: .capsule)
-                .shadow(color: .black.opacity(0.2), radius: 12, y: 10)
-                .transition(.opacity)
-                .task {
-                    // VoiceOver drops what's said while the screen is still changing.
-                    try? await Task.sleep(for: .milliseconds(600))
-                    AccessibilityNotification.Announcement("Item deleted").post()
-                    try? await Task.sleep(for: .seconds(3.4))
-                    withAnimation { isShown = false }
-                }
-        }
     }
 }
 
