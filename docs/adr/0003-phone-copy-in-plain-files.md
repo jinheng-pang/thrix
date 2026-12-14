@@ -8,4 +8,6 @@ Nothing stops a write from putting the folder back after a wipe, so everything t
 
 The whole list is read and written at once, which is fine for thousands of items but would need rethinking for far more, or for searching on the phone.
 
+Hauls are kept in a second JSON file beside the items, written just before it. A copy without it, kept by a version from before hauls, counts as no copy and is fetched again.
+
 Full-size photos, downloaded when an item is opened, are kept the same way in a second folder, under Caches, so iOS can clear them when it needs space. The same wipe empties it, and the same signed-in check comes before each write.

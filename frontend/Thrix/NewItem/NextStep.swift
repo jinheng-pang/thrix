@@ -6,6 +6,8 @@ enum NextStep: Equatable {
     case fix(photoCount: Int)
     case checkAgain(ServerProblem)
     case checking
+    /// No haul is chosen yet, or the one chosen was removed when it was saved.
+    case chooseHaul(removed: Bool)
     case saveAgain(SaveFailure)
     case save(itemCount: Int)
 
@@ -20,6 +22,7 @@ enum NextStep: Equatable {
         case .fix(let count): "Fix \(count) photos"
         case .checkAgain, .saveAgain: "Try again"
         case .checking: "Checking photos…"
+        case .chooseHaul: "Choose a haul"
         case .save(1): "Save 1 item"
         case .save(let count): "Save \(count) items"
         }
@@ -32,7 +35,8 @@ enum NextStep: Equatable {
         case .checkAgain(.down): "Couldn't check your photos."
         case .saveAgain(.down): "Couldn't save your items."
         case .saveAgain(.dailyCap(let cap)): "You can log \(cap) items a day. Try again tomorrow."
-        case .saving, .fix, .checking, .save: nil
+        case .chooseHaul(removed: true): "This haul was removed. Choose another one."
+        case .saving, .fix, .checking, .save, .chooseHaul(removed: false): nil
         }
     }
 }

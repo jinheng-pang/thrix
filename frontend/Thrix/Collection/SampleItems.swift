@@ -4,13 +4,21 @@ import UIKit
 /// Made-up items for previews and tests. Left out of the App Store version.
 @MainActor
 enum SampleItems {
+    /// A haul for every eight items.
+    static let hauls: [Haul] = (0..<8).map { index in
+        Haul(
+            id: UUID(), name: ["Savers Brunswick", "Vinted", "Camberwell Sunday Market", "Gift from Mum"][index % 4],
+            date: HaulDate(Date(timeIntervalSinceNow: -Double(index) * 8 * 1.7 * 86_400)), itemCount: 8)
+    }
+
     static let all: [SavedItem] = (0..<64).map { index in
         // Every other day or so, going back a few months.
         let daysAgo = Double(index) * 1.7
         // The first has every extra photo it can, and some have none.
         let extras = index == 0 ? 5 : index % 3
         return SavedItem(
-            id: UUID(), batch: UUID(), loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
+            id: UUID(), batch: UUID(), haul: hauls[index / 8].id,
+            loggedAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
             position: 0, mainPhoto: UUID(), smallPhoto: nil,
             extraPhotos: (0..<extras).map { _ in UUID() }, notes: notes[index % notes.count])
     }

@@ -3,6 +3,7 @@ import {
   DeleteObjectTaggingCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   NotFound,
   PutObjectCommand,
   PutObjectTaggingCommand,
@@ -59,6 +60,17 @@ export class FakeS3 extends S3Client {
         this.tags.delete(Key!);
       }
       return { Deleted: command.input.Delete!.Objects };
+    }
+    if (command instanceof ListObjectsV2Command) {
+      // Like S3: up to 1,000 keys a page, in order, and a token for the next page.
+      const keys = [...this.photos.keys()].sort();
+      const start = Number(command.input.ContinuationToken ?? 0);
+      const page = keys.slice(start, start + 1000);
+      const more = start + 1000 < keys.length;
+      return {
+        Contents: page.map((Key) => ({ Key })),
+        NextContinuationToken: more ? String(start + 1000) : undefined,
+      };
     }
     throw new Error("FakeS3 doesn't know this command");
   }) as S3Client["send"];

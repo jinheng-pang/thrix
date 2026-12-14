@@ -5,6 +5,7 @@ import UIKit
 struct Item: Identifiable, Hashable {
     let id: UUID
     let batch: UUID
+    let haul: UUID
     let mainPhoto: UUID
     /// In the order they were added.
     var extraPhotos: [UUID] = []
@@ -19,7 +20,7 @@ struct Item: Identifiable, Hashable {
 extension Item {
     init(_ saved: SavedItem) {
         self.init(
-            id: saved.id, batch: saved.batch, mainPhoto: saved.mainPhoto,
+            id: saved.id, batch: saved.batch, haul: saved.haul, mainPhoto: saved.mainPhoto,
             extraPhotos: saved.extraPhotos, notes: saved.notes, loggedAt: saved.loggedAt,
             position: saved.position)
     }
@@ -36,6 +37,8 @@ final class ItemCollection {
     }
 
     private(set) var state = State.loading
+    /// Every haul that has items in the collection, in no particular order.
+    private(set) var hauls: [Haul] = []
 
     /// What's shown, as AWS and the phone keep it. Nil until there's something to show.
     @ObservationIgnored private var saved: [SavedItem]?
@@ -64,7 +67,7 @@ final class ItemCollection {
 
     private let copy: PhoneCopy
     private let fullPhotos: FullPhotos
-    private let fetchItems: @MainActor () async throws -> [SavedItem]
+    private let fetchItems: @MainActor () async throws -> CollectionOnAWS
     private let fetchItem: @MainActor (UUID) async throws -> FetchedItem?
     private let saveItems: SendBatch
     private let editItem: @MainActor (UUID, EditToSave) async throws -> FetchedItem?
@@ -78,7 +81,7 @@ final class ItemCollection {
     init(
         copy: PhoneCopy,
         fullPhotos: FullPhotos,
-        fetchItems: @escaping @MainActor () async throws -> [SavedItem],
+        fetchItems: @escaping @MainActor () async throws -> CollectionOnAWS,
         fetchItem: @escaping @MainActor (UUID) async throws -> FetchedItem?,
         saveItems: @escaping SendBatch,
         editItem: @escaping @MainActor (UUID, EditToSave) async throws -> FetchedItem?,
@@ -112,8 +115,8 @@ final class ItemCollection {
     }
 
     private func fetch() async {
-        if saved == nil, let kept = copy.items() {
-            show(kept)
+        if saved == nil, let kept = copy.collection() {
+            show(kept.items, knowing: kept.hauls)
         } else if state == .failed {
             state = .loading
         }
@@ -123,11 +126,10 @@ final class ItemCollection {
             let fetched = try await fetchItems()
             // The copy was wiped meanwhile, and must stay that way.
             guard isSignedIn() else { return }
-            let listed = Set(fetched.map(\.id))
+            let listed = Set(fetched.items.map(\.id))
             savedHere.removeAll { listed.contains($0.id) }
-            let items = withChangesHere(since: changesBefore, to: savedHere + fetched)
-            copy.keep(items)
-            show(items)
+            let items = withChangesHere(since: changesBefore, to: savedHere + fetched.items)
+            take(items, knowing: fetched.hauls)
             fetchedAt = asked
         } catch {
             if saved == nil { state = .failed }
@@ -136,10 +138,18 @@ final class ItemCollection {
 
     /// Saves a batch and puts its items first. If that fails, none are saved.
     func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws {
-        let loggedAt = try await saveItems(batch, progress)
+        let result: BatchSaved
+        do {
+            result = try await saveItems(batch, progress)
+        } catch ItemStorage.Refusal.haulRemoved {
+            // So it's gone from the haul sheet too.
+            Task { await load() }
+            throw ItemStorage.Refusal.haulRemoved
+        }
         let new = batch.items.enumerated().map { position, item in
             SavedItem(
-                id: item.id, batch: batch.id, loggedAt: loggedAt, position: position,
+                id: item.id, batch: batch.id, haul: result.haul.id, loggedAt: result.loggedAt,
+                position: position,
                 mainPhoto: item.mainPhoto.id, smallPhoto: nil,
                 extraPhotos: item.extraPhotos.map(\.id), notes: item.notes)
         }
@@ -150,10 +160,39 @@ final class ItemCollection {
         savedHere = new + savedHere.filter { !ids.contains($0.id) }
         let hadLoaded = saved != nil
         let all = new + (saved ?? []).filter { !ids.contains($0.id) }
-        copy.keep(all)
-        show(all)
+        take(all, knowing: [result.haul])
         // What's on AWS comes with them.
         if !hadLoaded { await load() }
+    }
+
+    // MARK: Hauls
+
+    /// Every haul, newest haul date first. Of two on the same day, the one that got the
+    /// latest batch comes first.
+    var recentHauls: [RecentHaul] {
+        var newest: [UUID: Item] = [:]
+        for item in items where newest[item.haul] == nil { newest[item.haul] = item }
+        return hauls.map { RecentHaul(haul: $0, newest: newest[$0.id]) }.sorted {
+            ($0.haul.date, $0.newest?.loggedAt ?? .distantPast)
+                > ($1.haul.date, $1.newest?.loggedAt ?? .distantPast)
+        }
+    }
+
+    /// Whether there's a collection to show, from the phone's copy or AWS.
+    var isLoaded: Bool {
+        if case .loaded = state { true } else { false }
+    }
+
+    /// The haul a new batch starts in: the one that got the latest batch, if that was
+    /// saved today, as the phone sees it.
+    var startingHaul: Haul? {
+        guard let latest = items.first, HaulDate(latest.loggedAt) == HaulDate(now()) else { return nil }
+        return hauls.first { $0.id == latest.haul }
+    }
+
+    /// What's shown, newest first.
+    private var items: [Item] {
+        if case .loaded(let items) = state { items } else { [] }
     }
 
     /// A main photo's small copy. If it isn't on the phone yet, it's downloaded and kept.
@@ -340,18 +379,32 @@ final class ItemCollection {
         fetched.map { now().timeIntervalSince($0) > 55 * 60 } ?? true
     }
 
-    /// Shows these items and keeps them on the phone.
-    private func take(_ items: [SavedItem]) {
-        copy.keep(items)
-        show(items)
+    /// Shows these items and keeps them on the phone, with their hauls as `known` has them,
+    /// or as they were.
+    private func take(_ items: [SavedItem], knowing known: [Haul] = []) {
+        show(items, knowing: known)
+        copy.keep(items, hauls: hauls)
     }
 
-    private func show(_ items: [SavedItem]) {
+    private func show(_ items: [SavedItem], knowing known: [Haul]) {
         saved = items
+        hauls = Self.hauls(of: items, knowing: known + hauls)
         let newestFirst = items.sorted {
             ($0.loggedAt, $1.position) > ($1.loggedAt, $0.position)
         }
         state = .loaded(newestFirst.map(Item.init))
+    }
+
+    /// The hauls these items are in, as the first of `known` to have each. Each counts the
+    /// items it has here: the phone has the whole collection, so a haul goes with its last
+    /// item, whether that was deleted here or on another phone.
+    private static func hauls(of items: [SavedItem], knowing known: [Haul]) -> [Haul] {
+        let counts = Dictionary(grouping: items, by: \.haul).mapValues(\.count)
+        var seen = Set<UUID>()
+        return known.compactMap { haul in
+            guard let count = counts[haul.id], seen.insert(haul.id).inserted else { return nil }
+            return haul.with(itemCount: count)
+        }
     }
 
     /// So the new items can be seen offline without downloading what was just sent.
@@ -374,18 +427,27 @@ final class ItemCollection {
                 return try await storage.save(batch, progress: progress)
             }
             try await StandIns.shared.pretendToSave(batch, progress: progress)
-            return .now
+            let haul = batch.haul.haul
+            return BatchSaved(loggedAt: .now, haul: haul.with(itemCount: haul.itemCount + batch.items.count))
         }
         #else
         let save: SendBatch = { try await storage.save($0, progress: $1) }
         #endif
         let account = session.account
         return ItemCollection(
-            copy: .live, fullPhotos: .live, fetchItems: storage.items, fetchItem: storage.item,
+            copy: .live, fullPhotos: .live, fetchItems: storage.collection, fetchItem: storage.item,
             saveItems: save, editItem: storage.edit, deleteItem: storage.delete,
             downloadPhoto: storage.smallPhoto,
             downloadFullPhoto: storage.fullPhoto, isSignedIn: { session.account == account })
     }
+}
+
+/// A haul as the haul sheet lists it, with its newest item, whose photo stands for it.
+struct RecentHaul: Identifiable, Equatable {
+    let haul: Haul
+    let newest: Item?
+
+    var id: UUID { haul.id }
 }
 
 /// Saves a batch, telling `progress` how many of its photos are in. Throws if nothing
@@ -394,10 +456,11 @@ typealias SaveBatch = @MainActor (
     _ batch: BatchToSave, _ progress: (_ done: Int, _ total: Int) -> Void
 ) async throws -> Void
 
-/// Sends a batch to AWS, the same way, and says when it was first saved there.
+/// Sends a batch to AWS, the same way, and says when it was first saved there and the
+/// haul it's in.
 typealias SendBatch = @MainActor (
     _ batch: BatchToSave, _ progress: (_ done: Int, _ total: Int) -> Void
-) async throws -> Date
+) async throws -> BatchSaved
 
 /// Something the app can't do yet.
 struct NotBuiltYet: Error {}

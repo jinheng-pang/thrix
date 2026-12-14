@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Where a batch starts: choosing photos, each of which becomes its own item.
 struct NewItemPicker: View {
+    let collection: ItemCollection
     let onClose: () -> Void
     let onSaved: () -> Void
 
@@ -11,15 +12,14 @@ struct NewItemPicker: View {
     @State private var isPastPicking = false
     @State private var isDiscarding = false
 
-    init(
-        saveItems: @escaping SaveBatch,
-        onClose: @escaping () -> Void, onSaved: @escaping () -> Void
-    ) {
+    init(collection: ItemCollection, onClose: @escaping () -> Void, onSaved: @escaping () -> Void) {
+        self.collection = collection
         self.onClose = onClose
         self.onSaved = onSaved
         _batch = State(
             initialValue: Batch(
-                loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check, saveItems: saveItems))
+                loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check,
+                saveItems: { try await collection.save($0, progress: $1) }))
     }
 
     var body: some View {
@@ -36,7 +36,7 @@ struct NewItemPicker: View {
             .ignoresSafeArea(.keyboard)
             .toolbar(.hidden)
             .navigationDestination(isPresented: $isPastPicking) {
-                UploadPage(batch: batch, onSaved: onSaved)
+                UploadPage(batch: batch, collection: collection, onSaved: onSaved)
             }
         }
         .camera(isOpening: $isOpeningCamera, onShot: batch.addShot)
@@ -182,5 +182,5 @@ struct NewItemPicker: View {
 }
 
 #if DEBUG
-#Preview { NewItemPicker(saveItems: { _, _ in }, onClose: {}, onSaved: {}) }
+#Preview { NewItemPicker(collection: .preview { SampleItems.all }, onClose: {}, onSaved: {}) }
 #endif

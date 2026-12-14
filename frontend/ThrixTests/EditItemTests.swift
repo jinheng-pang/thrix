@@ -17,7 +17,7 @@ struct EditItemTests {
 
     init() {
         item = Item(
-            id: UUID(), batch: UUID(), mainPhoto: UUID(), extraPhotos: [back, cuff], notes: "Wool",
+            id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: UUID(), extraPhotos: [back, cuff], notes: "Wool",
             loggedAt: .now)
         edit = ItemEdit(
             item: item, loadPick: library.load, checkPhoto: check.check,

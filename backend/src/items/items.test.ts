@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { itemsEndpoint, newBatch, type TestBatch, type TestChange } from "../testing/items";
+import { itemsEndpoint, newBatch, newHaul, type TestBatch, type TestChange } from "../testing/items";
 
 type Endpoint = Awaited<ReturnType<typeof itemsEndpoint>>;
 
@@ -140,6 +140,7 @@ describe("Saving a batch", () => {
       expect(items).toContainEqual({
         id: sent.id,
         batch: batch.id,
+        haul: batch.haul!.id,
         loggedAt: "2026-12-13T10:00:00.000Z",
         position,
         mainPhoto: { id: sent.mainPhoto, small: expect.stringMatching(/^https:/) },
@@ -200,37 +201,44 @@ describe("Saving a batch again", () => {
     ]);
   });
 
-  test("replaces the first try with what's on the page now", async () => {
-    const endpoint = await itemsEndpoint();
-    const batch = newBatch(3);
-    await endpoint.log(batch);
-    const [first, , third] = batch.items;
-
-    const changed = { ...batch, items: [{ ...third, notes: "Actually $5" }, first] };
-    await endpoint.log(changed);
-
-    const { items } = await endpoint.list();
-    expect(items.map(({ id, position, notes }: any) => ({ id, position, notes }))).toEqual(
-      expect.arrayContaining([
-        { id: third.id, position: 0, notes: "Actually $5" },
-        { id: first.id, position: 1, notes: "" },
-      ]),
-    );
-    expect(items).toHaveLength(2);
-  });
-
-  test("deletes the photos of items it no longer has", async () => {
+  test("leaves items already saved as they are, and only adds new ones", async () => {
     const endpoint = await itemsEndpoint();
     const batch = newBatch(2, { extraPhotos: 1 });
     await endpoint.log(batch);
+    const [first, second] = batch.items;
+    const added = newBatch(1).items[0];
 
-    await endpoint.log({ ...batch, items: [batch.items[0]] });
+    // The page changed one item, took one off, and added one.
+    const again = await endpoint.log({ ...batch, items: [{ ...first, notes: "Actually $5" }, added] });
 
-    const removed = batch.items[1];
-    const left = [...endpoint.photos.keys()];
-    expect(left).toHaveLength(3);
-    expect(left.some((key) => key.includes(removed.mainPhoto))).toBe(false);
-    expect(left.some((key) => key.includes(removed.extraPhotos[0]))).toBe(false);
+    expect(again.httpStatus).toBe(200);
+    const { items } = await endpoint.list();
+    expect(items.map(({ id, position, notes }: any) => ({ id, position, notes }))).toEqual(
+      expect.arrayContaining([
+        { id: first.id, position: 0, notes: "" },
+        { id: second.id, position: 1, notes: "" },
+        { id: added.id, position: 2, notes: "" },
+      ]),
+    );
+    expect(items).toHaveLength(3);
+    expect(again.items).toHaveLength(3);
+    for (const photo of [second.mainPhoto, second.extraPhotos[0]]) {
+      expect([...endpoint.photos.keys()].some((key) => key.includes(photo))).toBe(true);
+    }
+  });
+
+  test("doesn't undo an edit made since the first try", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(1);
+    await endpoint.log(batch);
+    const [item] = batch.items;
+    const extra = randomUUID();
+    await endpoint.edit(item.id, { extraPhotos: [extra], notes: "Edited" });
+
+    await endpoint.log(batch);
+
+    expect(await endpoint.get(item.id)).toMatchObject({ notes: "Edited", extraPhotos: [extra] });
+    expect([...endpoint.photos.keys()].some((key) => key.includes(extra))).toBe(true);
   });
 
   test("can't take over an item from another batch", async () => {
@@ -294,17 +302,14 @@ describe("The daily cap", () => {
     expect((await endpoint.save(batch)).httpStatus).toBe(200);
   });
 
-  test("counts only the items a retry adds, and gives back the ones it removes", async () => {
+  test("counts only the items a retry adds", async () => {
     const endpoint = await itemsEndpoint({ dailyCap: 3 });
     const batch = newBatch(2);
     await endpoint.log(batch);
 
-    const grown = { ...batch, items: [...batch.items, ...newBatch(1).items] };
+    const grown = { ...batch, items: [batch.items[0], ...newBatch(1).items] };
     expect((await endpoint.log(grown)).httpStatus).toBe(200);
     expect((await endpoint.uploads(newBatch(1))).httpStatus).toBe(429);
-
-    await endpoint.log({ ...batch, items: [batch.items[0]] });
-    expect((await endpoint.log(newBatch(2))).httpStatus).toBe(201);
   });
 
   test("resets at midnight UTC", async () => {
@@ -333,12 +338,212 @@ describe("The daily cap", () => {
   });
 });
 
+describe("Hauls", () => {
+  test("a new one is made with the batch it's sent with, and the reply has it", async () => {
+    const endpoint = await itemsEndpoint();
+    const haul = newHaul("Vinted", "2026-12-12");
+    const batch = newBatch(2, { haul });
+
+    const saved = await endpoint.log(batch);
+
+    expect(saved.httpStatus).toBe(201);
+    expect(saved.haul).toEqual({ id: haul.id, name: "Vinted", date: "2026-12-12", itemCount: 2 });
+    expect(saved.items.map((item: any) => item.haul)).toEqual([haul.id, haul.id]);
+    const listed = await endpoint.list();
+    expect(listed.hauls).toEqual([saved.haul]);
+    expect(listed.items.map((item: any) => item.haul)).toEqual([haul.id, haul.id]);
+  });
+
+  test("an existing one gets another batch, and counts all its items", async () => {
+    const endpoint = await itemsEndpoint();
+    const haul = newHaul("Vinted", "2026-12-12");
+    await endpoint.log(newBatch(2, { haul }));
+
+    const saved = await endpoint.log(newBatch(3, { haul: { id: haul.id } }));
+
+    expect(saved.httpStatus).toBe(201);
+    expect(saved.haul).toEqual({ ...haul, itemCount: 5 });
+    expect((await endpoint.list()).hauls).toEqual([saved.haul]);
+  });
+
+  test("a retry makes no second haul, and keeps the one it was first saved with", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(2);
+    await endpoint.log(batch);
+    const other = await endpoint.log(newBatch(1));
+
+    const again = await endpoint.log({ ...batch, haul: newHaul("Somewhere else") });
+    const moved = await endpoint.log({ ...batch, haul: { id: other.haul.id } });
+
+    expect(again).toMatchObject({ httpStatus: 200, haul: { ...batch.haul, itemCount: 2 } });
+    expect(moved).toMatchObject({ httpStatus: 200, haul: { ...batch.haul, itemCount: 2 } });
+    const { hauls } = await endpoint.list();
+    expect(hauls).toHaveLength(2);
+    expect(hauls).toContainEqual({ ...other.haul, itemCount: 1 });
+  });
+
+  test("a new one isn't made when its batch hits the daily cap", async () => {
+    const endpoint = await itemsEndpoint({ dailyCap: 3 });
+    const late = newBatch(2);
+    const { uploads } = await endpoint.uploads(late);
+    for (const upload of uploads) endpoint.upload(upload);
+    const first = await endpoint.log(newBatch(2));
+
+    expect((await endpoint.save(late)).httpStatus).toBe(429);
+    expect((await endpoint.list()).hauls).toEqual([first.haul]);
+  });
+
+  test("a new one isn't made when its batch fails, and an existing one keeps its count", async () => {
+    const endpoint = await itemsEndpoint();
+    const first = newBatch();
+    const saved = await endpoint.log(first);
+    const taken = newBatch(2);
+    taken.items[1].id = first.items[0].id;
+    const takenToo = newBatch(2, { haul: { id: saved.haul.id } });
+    takenToo.items[1].id = first.items[0].id;
+
+    expect((await endpoint.log(taken)).httpStatus).toBe(409);
+    expect((await endpoint.log(takenToo)).httpStatus).toBe(409);
+    expect((await endpoint.list()).hauls).toEqual([saved.haul]);
+  });
+
+  test("count one less for each item deleted, and the last one's delete removes the haul", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(2);
+    await endpoint.log(batch);
+    const [first, second] = batch.items;
+
+    await endpoint.delete(first.id);
+    expect((await endpoint.list()).hauls).toEqual([{ ...batch.haul, itemCount: 1 }]);
+
+    await endpoint.delete(second.id);
+    expect((await endpoint.list()).hauls).toEqual([]);
+  });
+
+  test("count right when batches are saved to it at the same moment", async () => {
+    const endpoint = await itemsEndpoint();
+    const first = newBatch();
+    const { haul } = await endpoint.log(first);
+    const batches = [newBatch(2), newBatch(3), newBatch(4)].map((batch) => ({ ...batch, haul: { id: haul.id } }));
+    for (const batch of batches) {
+      const { uploads } = await endpoint.uploads(batch);
+      for (const upload of uploads) endpoint.upload(upload);
+    }
+
+    await Promise.all(batches.map((batch) => endpoint.save(batch)));
+
+    expect((await endpoint.list()).hauls).toEqual([{ ...haul, itemCount: 10 }]);
+  });
+
+  test("a save and a delete at the same moment leave no empty haul and no wrong count", async () => {
+    for (let round = 0; round < 5; round++) {
+      const endpoint = await itemsEndpoint();
+      const first = newBatch();
+      const { haul } = await endpoint.log(first);
+      const late = { ...newBatch(2), haul: { id: haul.id } };
+      const { uploads } = await endpoint.uploads(late);
+      for (const upload of uploads) endpoint.upload(upload);
+
+      await Promise.all([endpoint.delete(first.items[0].id), endpoint.save(late)]);
+
+      const { items, hauls } = await endpoint.list();
+      expect(hauls).toEqual(items.length > 0 ? [{ ...haul, itemCount: items.length }] : []);
+    }
+  });
+
+  test("a removed one can't get a batch, and the app is told it was removed", async () => {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch();
+    await endpoint.log(batch);
+    await endpoint.delete(batch.items[0].id);
+
+    const refused = await endpoint.log(newBatch(1, { haul: { id: batch.haul!.id } }));
+
+    expect(refused).toEqual({ httpStatus: 409, error: "The haul was removed", removedHaul: batch.haul!.id });
+    expect(await endpoint.list()).toMatchObject({ items: [], hauls: [] });
+  });
+
+  test("another account's looks the same as a removed one, and is left alone", async () => {
+    const endpoint = await itemsEndpoint();
+    const leos = newBatch();
+    await endpoint.log(leos, "leo");
+    const mias = newBatch(1, { haul: { id: leos.haul!.id } });
+
+    const refused = await endpoint.log(mias, "mia");
+    // Sending it as new doesn't add to Leo's either.
+    const asNew = await endpoint.log({ ...newBatch(), haul: { ...newHaul(), id: leos.haul!.id } }, "mia");
+
+    expect(refused).toMatchObject({ httpStatus: 409, removedHaul: leos.haul!.id });
+    expect(asNew.httpStatus).toBe(201);
+    expect((await endpoint.list("leo")).hauls).toEqual([{ ...leos.haul, itemCount: 1 }]);
+  });
+});
+
+describe("Saving a batch with a haul", () => {
+  const refused: [string, () => TestBatch][] = [
+    ["no haul", () => ({ ...newBatch(), haul: undefined })],
+    ["a haul ID that isn't a UUID", () => newBatch(1, { haul: { id: "vinnies" } })],
+    ["a new haul with no date", () => newBatch(1, { haul: { id: randomUUID(), name: "Vinnies" } as any })],
+    ["a new haul with no name", () => newBatch(1, { haul: { id: randomUUID(), date: "2026-12-13" } as any })],
+    ["a blank name", () => newBatch(1, { haul: newHaul("   ") })],
+    ["a name over 60 characters", () => newBatch(1, { haul: newHaul("a".repeat(61)) })],
+    ["a name over 60 emoji", () => newBatch(1, { haul: newHaul("👍🏽".repeat(61)) })],
+    ["a name on two lines", () => newBatch(1, { haul: newHaul("Vinnies\nSurry Hills") })],
+    ["a date that isn't a day", () => newBatch(1, { haul: newHaul("Vinnies", "2026-02-30") })],
+    ["a date with a time", () => newBatch(1, { haul: newHaul("Vinnies", "2026-12-13T10:00:00Z") })],
+    ["a date two days ahead", () => newBatch(1, { haul: newHaul("Vinnies", "2026-12-15") })],
+  ];
+
+  test.each(refused)("is refused with %s", async (_, make) => {
+    const endpoint = await itemsEndpoint();
+
+    const saved = await endpoint.log(make());
+
+    expect(saved).toEqual({ httpStatus: 400, error: expect.any(String) });
+    expect(await endpoint.list()).toMatchObject({ items: [], hauls: [] });
+  });
+
+  test("takes tomorrow, so a day ahead of UTC is never refused", async () => {
+    const endpoint = await itemsEndpoint();
+
+    const saved = await endpoint.log(newBatch(1, { haul: newHaul("Vinnies", "2026-12-14") }));
+
+    expect(saved.httpStatus).toBe(201);
+  });
+
+  test("takes any day in the past", async () => {
+    const endpoint = await itemsEndpoint();
+
+    const saved = await endpoint.log(newBatch(1, { haul: newHaul("Vinnies", "1999-01-01") }));
+
+    expect(saved.httpStatus).toBe(201);
+  });
+
+  test("trims the name, and takes 60 characters counted as the app counts them", async () => {
+    const endpoint = await itemsEndpoint();
+    const name = "👍🏽".repeat(60);
+
+    const saved = await endpoint.log(newBatch(1, { haul: newHaul(`  ${name} `) }));
+
+    expect(saved.haul.name).toBe(name);
+  });
+
+  test("lets two hauls have the same name", async () => {
+    const endpoint = await itemsEndpoint();
+    await endpoint.log(newBatch(1, { haul: newHaul("Vinnies") }));
+
+    await endpoint.log(newBatch(1, { haul: newHaul("Vinnies") }));
+
+    expect((await endpoint.list()).hauls).toHaveLength(2);
+  });
+});
+
 describe("Listing the collection", () => {
   test("only has the account's own items", async () => {
     const endpoint = await itemsEndpoint();
     await endpoint.log(newBatch(2), "mia");
 
-    expect(await endpoint.list("leo")).toEqual({ httpStatus: 200, items: [] });
+    expect(await endpoint.list("leo")).toEqual({ httpStatus: 200, items: [], hauls: [] });
   });
 
   test("links to each small main photo for an hour", async () => {
@@ -363,6 +568,9 @@ describe("Listing the collection", () => {
     expect(first.items).toHaveLength(100);
     expect(second.items).toHaveLength(10);
     expect(second.next).toBeUndefined();
+    // Every haul comes with the last page only.
+    expect(first.hauls).toBeUndefined();
+    expect(second.hauls).toHaveLength(11);
     const ids = [...first.items, ...second.items].map(({ id }: any) => id);
     expect(new Set(ids).size).toBe(110);
   });
@@ -406,13 +614,6 @@ describe("Getting one item", () => {
       return batch.items[0].id;
     }],
     ["one that was never saved", async () => randomUUID()],
-    ["one taken out of its batch by saving it again", async (endpoint) => {
-      const batch = newBatch(2);
-      await endpoint.log(batch, "mia");
-      const removed = batch.items.pop()!;
-      await endpoint.log(batch, "mia");
-      return removed.id;
-    }],
     ["an ID that isn't a UUID", async () => "../batch#1"],
     ["an ID longer than DynamoDB takes", async () => "a".repeat(2000)],
   ])("says not found for %s", async (_, make) => {
@@ -563,19 +764,6 @@ describe("Editing an item", () => {
     const saved = await endpoint.saveEdit(item.id, { extraPhotos: [shouted], notes: "" });
 
     expect(saved).toMatchObject({ httpStatus: 409, missing: [{ photo: shouted }] });
-  });
-
-  test("keeps the batch's record up to date, so saving the batch again deletes the right photos", async () => {
-    const endpoint = await itemsEndpoint();
-    const batch = newBatch(2);
-    await endpoint.log(batch);
-    const [edited, kept] = batch.items;
-    const added = randomUUID();
-    await endpoint.edit(edited.id, { extraPhotos: [added], notes: "" });
-
-    await endpoint.log({ ...batch, items: [kept] });
-
-    expect([...endpoint.photos.keys()].some((key) => key.includes(added))).toBe(false);
   });
 });
 

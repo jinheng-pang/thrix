@@ -14,15 +14,31 @@ import { signedIn } from "./accounts";
 import { FakeS3 } from "./fake-s3";
 import { jpeg } from "./prettify";
 
+/** The haul a batch goes into: just an ID for one already saved, or a new one. */
+export type TestHaul = { id: string } | { id: string; name: string; date: string };
+
 export interface TestBatch {
   id: string;
   items: NewItem[];
+  haul?: TestHaul;
 }
 
-/** A batch as the app would send it, with new IDs for everything. */
-export function newBatch(count = 1, { extraPhotos = 0, notes = "" } = {}): TestBatch {
+/** A haul made on the phone, as the app sends it with its first batch. */
+export function newHaul(name = "Vinnies", date = "2026-12-13") {
+  return { id: randomUUID(), name, date };
+}
+
+/**
+ * A batch as the app would send it, with new IDs for everything. It goes into a new haul
+ * unless it's given one.
+ */
+export function newBatch(
+  count = 1,
+  { extraPhotos = 0, notes = "", haul = newHaul() as TestHaul | undefined } = {},
+): TestBatch {
   return {
     id: randomUUID(),
+    haul,
     items: Array.from({ length: count }, () => ({
       id: randomUUID(),
       mainPhoto: randomUUID(),
@@ -92,7 +108,8 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
 
     /** The app asks to save a batch. */
     async save(batch: TestBatch, account = "mia") {
-      return reply(await save(request(account, batch.id, JSON.stringify({ items: batch.items }))));
+      const body = { items: batch.items, ...(batch.haul && { haul: batch.haul }) };
+      return reply(await save(request(account, batch.id, JSON.stringify(body))));
     },
 
     /** Everything Save does: asks for links, sends the photos, then saves. */

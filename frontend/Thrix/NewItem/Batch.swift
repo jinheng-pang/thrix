@@ -21,6 +21,13 @@ final class Batch {
     private var saving: (done: Int, total: Int)?
     private var saveProblem: SaveFailure?
 
+    /// The haul its items go into, once it's chosen.
+    private(set) var haul: ChosenHaul?
+    /// Whether it has started on a haul, which only happens once.
+    private var hasStartedHaul = false
+    /// Whether the chosen haul turned out to be removed when it was saved.
+    private var haulWasRemoved = false
+
     private let steps: PhotoSteps
     private let saveItems: SaveBatch
 
@@ -112,6 +119,7 @@ final class Batch {
         if !checkProblems.isEmpty { return .checkAgain(.down) }
 
         if allPhotos.contains(where: \.isPending) { return .checking }
+        if haul == nil { return .chooseHaul(removed: haulWasRemoved) }
         if let saveProblem { return .saveAgain(saveProblem) }
         return .save(itemCount: items.count)
     }
@@ -164,13 +172,41 @@ final class Batch {
         removed = nil
     }
 
+    // MARK: Its haul
+
+    /// The haul it starts on, the first time the upload page opens. Nil starts with none.
+    func start(on haul: Haul?) {
+        guard !hasStartedHaul else { return }
+        hasStartedHaul = true
+        if let haul { self.haul = ChosenHaul(haul: haul, isNew: false) }
+    }
+
+    /// Puts it in a haul that's already saved. A new haul made before is dropped.
+    func choose(_ haul: Haul) {
+        hasStartedHaul = true
+        self.haul = ChosenHaul(haul: haul, isNew: false)
+        haulWasRemoved = false
+    }
+
+    /// Makes a new haul and puts it in that. It's only saved with the batch.
+    func makeHaul(named name: String, on date: HaulDate) {
+        hasStartedHaul = true
+        let name = HaulName.toSave(name) ?? name
+        haul = ChosenHaul(haul: Haul(id: UUID(), name: name, date: date, itemCount: 0), isNew: true)
+        haulWasRemoved = false
+    }
+
+    /// The new haul made for it, while that's the one chosen.
+    var newHaul: Haul? { haul?.isNew == true ? haul?.haul : nil }
+
     /// Saves every item, or none of them. Returns whether it worked.
     func save() async -> Bool {
         switch nextStep {
         case .save, .saveAgain: break
-        case .saving, .fix, .checkAgain, .checking: return false
+        case .saving, .fix, .checkAgain, .checking, .chooseHaul: return false
         }
-        let toSave = BatchToSave(id: id, items: items.compactMap { $0.toSave() })
+        guard let haul else { return false }
+        let toSave = BatchToSave(id: id, haul: haul, items: items.compactMap { $0.toSave() })
         saving = (0, allPhotos.count)
         removed = nil
         do {
@@ -179,6 +215,12 @@ final class Batch {
                 saving = (done, total)
             }
             return true
+        } catch ItemStorage.Refusal.haulRemoved {
+            self.haul = nil
+            haulWasRemoved = true
+            saveProblem = nil
+            saving = nil
+            return false
         } catch {
             saveProblem = SaveFailure(error)
             saving = nil

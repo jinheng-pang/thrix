@@ -15,10 +15,11 @@ struct ItemStorageTests {
         storage = phone.itemStorage(for: session)
     }
 
-    /// Two items: a coat with notes and an extra photo, then a scarf.
-    private func coatAndScarf() throws -> BatchToSave {
+    /// Two items: a coat with notes and an extra photo, then a scarf. They go in a new
+    /// haul unless another is given.
+    private func coatAndScarf(into haul: ChosenHaul = .new(named: "Vinted")) throws -> BatchToSave {
         let photo = { BatchToSave.Photo(id: UUID(), file: try TestPhotos.file(width: 3000, height: 4000)) }
-        return BatchToSave(id: UUID(), items: [
+        return BatchToSave(id: UUID(), haul: haul, items: [
             .init(id: UUID(), mainPhoto: try photo(), extraPhotos: [try photo()], notes: "Wool, $12"),
             .init(id: UUID(), mainPhoto: try photo(), extraPhotos: [], notes: ""),
         ])
@@ -116,6 +117,50 @@ struct ItemStorageTests {
         #expect(phone.api.batches.isEmpty)
     }
 
+    // MARK: Hauls
+
+    @Test func makesANewHaulWithTheBatch() async throws {
+        let haul = ChosenHaul.new(named: "Gift from Mum", date: HaulDate(year: 2026, month: 12, day: 12))
+
+        let saved = try await storage.save(try coatAndScarf(into: haul)) { _, _ in }
+
+        #expect(saved.haul == Haul(
+            id: haul.haul.id, name: "Gift from Mum", date: HaulDate(year: 2026, month: 12, day: 12),
+            itemCount: 2))
+        #expect(try await storage.collection().hauls == [saved.haul])
+    }
+
+    @Test func addsToAHaulAlreadySaved() async throws {
+        let first = try await storage.save(try coatAndScarf()) { _, _ in }
+
+        let second = try await storage.save(try coatAndScarf(into: .saved(first.haul))) { _, _ in }
+
+        #expect(second.haul.id == first.haul.id)
+        #expect(second.haul.itemCount == 4)
+        #expect(try await storage.collection().hauls.map(\.itemCount) == [4])
+    }
+
+    @Test func savingAgainKeepsTheHaulItWasFirstSavedIn() async throws {
+        let batch = try coatAndScarf()
+        let first = try await storage.save(batch) { _, _ in }
+        let other = BatchToSave(id: batch.id, haul: .new(named: "Other"), items: batch.items)
+
+        let again = try await storage.save(other) { _, _ in }
+
+        #expect(again.haul == first.haul)
+        #expect(try await storage.collection().hauls == [first.haul])
+    }
+
+    @Test func saysWhenTheHaulWasRemoved() async throws {
+        let first = try await storage.save(try coatAndScarf()) { _, _ in }
+        for item in try await storage.collection().items { try await storage.delete(item.id) }
+        #expect(try await storage.collection().hauls.isEmpty)
+
+        await #expect(throws: ItemStorage.Refusal.haulRemoved) {
+            try await storage.save(try coatAndScarf(into: .saved(first.haul))) { _, _ in }
+        }
+    }
+
     // MARK: The collection
 
     @Test func fetchesEverySavedItem() async throws {
@@ -123,8 +168,9 @@ struct ItemStorageTests {
         phone.api.now = Date(timeIntervalSince1970: 1_797_000_000.25)
         try await storage.save(batch) { _, _ in }
 
-        let items = try await storage.items()
+        let collection = try await storage.collection()
 
+        let items = collection.items
         let coat = try #require(items.first { $0.id == batch.items[0].id })
         let scarf = try #require(items.first { $0.id == batch.items[1].id })
         #expect(items.count == 2)
@@ -143,19 +189,19 @@ struct ItemStorageTests {
         try await storage.save(try coatAndScarf()) { _, _ in }
         try await storage.save(try coatAndScarf()) { _, _ in }
 
-        let items = try await storage.items()
+        let items = try await storage.collection().items
 
         #expect(Set(items.map(\.id)).count == 4)
     }
 
     @Test func anEmptyCollection() async throws {
-        #expect(try await storage.items().isEmpty)
+        #expect(try await storage.collection().items.isEmpty)
     }
 
     @Test func downloadsASmallPhoto() async throws {
         let batch = try coatAndScarf()
         try await storage.save(batch) { _, _ in }
-        let coat = try #require(try await storage.items().first { $0.id == batch.items[0].id })
+        let coat = try #require(try await storage.collection().items.first { $0.id == batch.items[0].id })
 
         let photo = try await storage.smallPhoto(of: coat)
 
@@ -165,7 +211,7 @@ struct ItemStorageTests {
     @Test func saysWhenAPhotoCantBeDownloaded() async throws {
         let batch = try coatAndScarf()
         try await storage.save(batch) { _, _ in }
-        let coat = try #require(try await storage.items().first { $0.id == batch.items[0].id })
+        let coat = try #require(try await storage.collection().items.first { $0.id == batch.items[0].id })
         phone.s3.offline = true
 
         await #expect(throws: URLError.self) { try await storage.smallPhoto(of: coat) }
@@ -250,7 +296,7 @@ struct ItemStorageTests {
         try await storage.delete(coat.id)
 
         #expect(try await storage.item(coat.id) == nil)
-        #expect(try await storage.items().map(\.id) == [batch.items[1].id])
+        #expect(try await storage.collection().items.map(\.id) == [batch.items[1].id])
         #expect(!phone.s3.has(coat.mainPhoto.id, "full"))
         // Deleting it again counts as done.
         try await storage.delete(coat.id)

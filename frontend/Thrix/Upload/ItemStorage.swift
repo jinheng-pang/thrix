@@ -16,6 +16,8 @@ struct BatchToSave: Sendable {
 
     /// Stays the same each time it's tried, so trying again never makes duplicates.
     let id: UUID
+    /// Where it goes. If it was saved before, it stays in the haul it was saved in.
+    let haul: ChosenHaul
     /// In the order they were picked.
     let items: [Item]
 
@@ -34,6 +36,9 @@ struct ItemStorage {
     enum Refusal: Error, Equatable {
         /// It would take the account past this many items today.
         case dailyCap(Int)
+        /// The haul it was going into isn't there any more: its last item was deleted,
+        /// maybe on another phone.
+        case haulRemoved
         /// Turned down for some other reason. Trying again may work.
         case status(Int)
     }
@@ -44,27 +49,38 @@ struct ItemStorage {
     /// Saves all the items or none. Only photos that haven't arrived yet are sent, so
     /// trying again after a failure carries on. `progress` hears how many of the batch's
     /// photos are in, out of how many. Throws `URLError` offline.
-    /// Says when the batch was first saved, which stays the same on every try.
+    /// Says when the batch was first saved, which stays the same on every try, and the
+    /// haul it's in as it is now.
     @discardableResult
-    func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws -> Date {
+    func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws -> BatchSaved {
         let path = "/items/batches/\(batch.id.text)"
         let body = SaveBody(batch)
         let links = try await uploadLinks(path, body)
         try await send(batch.photos, links, progress: progress)
 
         let reply = try await backend.call("PUT", path, json: body)
+        if reply.response.statusCode == 409,
+            (try? JSONDecoder().decode(HaulRemoved.self, from: reply.data)) != nil
+        {
+            throw Refusal.haulRemoved
+        }
         try check(reply, expecting: [200, 201])
         struct Saved: Decodable {
             struct Item: Decodable { let loggedAt: Date }
             let items: [Item]
+            /// Not there if every item it saved has been deleted since.
+            let haul: Haul?
         }
         let saved = try SavedItem.decoder.decode(Saved.self, from: reply.data)
-        return saved.items.first?.loggedAt ?? .now
+        return BatchSaved(
+            loggedAt: saved.items.first?.loggedAt ?? .now,
+            haul: saved.haul ?? batch.haul.haul.with(itemCount: 0))
     }
 
-    /// Every item in the account's collection, in no particular order.
-    func items() async throws -> [SavedItem] {
+    /// Every item in the account's collection, in no particular order, and every haul.
+    func collection() async throws -> CollectionOnAWS {
         var items: [SavedItem] = []
+        var hauls: [Haul] = []
         var after: String?
         repeat {
             let query = after.map { [URLQueryItem(name: "after", value: $0)] } ?? []
@@ -72,9 +88,10 @@ struct ItemStorage {
             try check(reply, expecting: [200])
             let page = try SavedItem.decoder.decode(CollectionPage.self, from: reply.data)
             items += page.items.map(\.saved)
+            hauls += page.hauls ?? []
             after = page.next
         } while after != nil
-        return items
+        return CollectionOnAWS(items: items, hauls: hauls)
     }
 
     /// Downloads an item's small main photo, by the link it was fetched with. Throws
@@ -201,10 +218,26 @@ struct ItemStorage {
 
 // MARK: What's sent and received
 
+/// What saving a batch did.
+struct BatchSaved: Equatable, Sendable {
+    /// When it was first saved, the same on every try.
+    let loggedAt: Date
+    /// The haul its items are in, as it is now.
+    let haul: Haul
+}
+
+/// The whole collection as AWS has it.
+struct CollectionOnAWS: Equatable, Sendable {
+    /// In no particular order.
+    let items: [SavedItem]
+    let hauls: [Haul]
+}
+
 /// An item as it's kept on AWS.
 struct SavedItem: Codable, Equatable, Sendable {
     let id: UUID
     let batch: UUID
+    let haul: UUID
     /// When its batch was first saved, the same for every item in it.
     let loggedAt: Date
     /// Where it was in its batch, from 0.
@@ -297,6 +330,10 @@ private struct NotFound: Decodable {
     let error: String
 }
 
+private struct HaulRemoved: Decodable {
+    let removedHaul: String
+}
+
 private struct CollectionPage: Decodable {
     struct Listed: Decodable {
         struct MainPhoto: Decodable {
@@ -306,6 +343,7 @@ private struct CollectionPage: Decodable {
 
         let id: UUID
         let batch: UUID
+        let haul: UUID
         let loggedAt: Date
         let position: Int
         let mainPhoto: MainPhoto
@@ -314,7 +352,7 @@ private struct CollectionPage: Decodable {
 
         var saved: SavedItem {
             SavedItem(
-                id: id, batch: batch, loggedAt: loggedAt, position: position,
+                id: id, batch: batch, haul: haul, loggedAt: loggedAt, position: position,
                 mainPhoto: mainPhoto.id, smallPhoto: mainPhoto.small, extraPhotos: extraPhotos,
                 notes: notes)
         }
@@ -323,6 +361,8 @@ private struct CollectionPage: Decodable {
     let items: [Listed]
     /// Marks where the next page starts, if there may be one.
     let next: String?
+    /// Every haul, with the last page.
+    let hauls: [Haul]?
 }
 
 /// The batch as the backend reads it.
@@ -334,9 +374,21 @@ private struct SaveBody: Encodable {
         let notes: String
     }
 
+    /// A new haul's name and date go with it, so it's made with the items.
+    struct HaulBody: Encodable {
+        let id: String
+        let name: String?
+        let date: HaulDate?
+    }
+
     let items: [Item]
+    let haul: HaulBody
 
     init(_ batch: BatchToSave) {
+        let chosen = batch.haul
+        haul = HaulBody(
+            id: chosen.haul.id.text, name: chosen.isNew ? chosen.haul.name : nil,
+            date: chosen.isNew ? chosen.haul.date : nil)
         items = batch.items.map { item in
             Item(
                 id: item.id.text, mainPhoto: item.mainPhoto.id.text,

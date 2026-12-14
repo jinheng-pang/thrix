@@ -3,15 +3,22 @@ import SwiftUI
 /// Where a batch's photos are checked, its items are filled in, and they're all saved.
 struct UploadPage: View {
     let batch: Batch
+    /// Where its hauls come from.
+    let collection: ItemCollection
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isTyping: Bool
+    @State private var isChoosingHaul = false
+    @State private var isMakingHaul = false
+    /// New haul was tapped in the haul sheet, so it opens once the sheet has gone.
+    @State private var wantsNewHaul = false
 
     var body: some View {
         ScrollViewReader { scroller in
             VStack(spacing: 14) {
                 header
+                haulRow
                 if let selected = batch.selectedItem {
                     if batch.items.count > 1 {
                         ItemRow(items: batch.items, selected: selected) { item in
@@ -48,7 +55,16 @@ struct UploadPage: View {
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
         .disabled(batch.nextStep.isSaving)
-        .onAppear { batch.checkPhotos() }
+        .onAppear {
+            startHaul()
+            batch.checkPhotos()
+        }
+        // The collection may still be loading when the page first opens.
+        .onChange(of: collection.isLoaded) { startHaul() }
+        .sheet(isPresented: $isChoosingHaul, onDismiss: openNewHaul) { haulSheet }
+        .fullScreenCover(isPresented: $isMakingHaul) {
+            NewHaulPage { name, date in batch.makeHaul(named: name, on: date) }
+        }
         .onDisappear { batch.forgetRemovedItem() }
     }
 
@@ -71,6 +87,56 @@ struct UploadPage: View {
         .overlay { title }
         .padding(.horizontal, 16)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    // MARK: The haul
+
+    private var haulRow: some View {
+        let today = HaulDate(.now)
+        return Button(action: chooseHaul) {
+            PickCard(systemImage: "mappin", isDashed: batch.haul == nil) {
+                if let haul = batch.haul {
+                    HaulLines(name: haul.haul.name, detail: haul.summary(today: today))
+                } else {
+                    HaulLines(name: "Choose a haul", detail: "Where did you get these?")
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .accessibilityLabel(
+            batch.haul.map { "Haul: \($0.haul.name), \($0.summary(today: today))" } ?? "Choose a haul")
+        .accessibilityHint(batch.haul == nil ? "Where did you get these?" : "Changes the haul")
+    }
+
+    private var haulSheet: some View {
+        HaulSheet(
+            title: "Add to a haul", hauls: collection.recentHauls, newHaul: batch.newHaul,
+            chosen: batch.haul?.haul.id, photo: collection.photo(of:),
+            onNew: {
+                wantsNewHaul = true
+                isChoosingHaul = false
+            },
+            onPick: { haul in
+                if haul.id != batch.newHaul?.id { batch.choose(haul) }
+                isChoosingHaul = false
+            })
+    }
+
+    /// Starts on today's latest haul, once the collection is there to say which that is.
+    private func startHaul() {
+        if collection.isLoaded { batch.start(on: collection.startingHaul) }
+    }
+
+    private func chooseHaul() {
+        isTyping = false
+        isChoosingHaul = true
+    }
+
+    private func openNewHaul() {
+        guard wantsNewHaul else { return }
+        wantsNewHaul = false
+        isMakingHaul = true
     }
 
     private var title: some View {
@@ -111,6 +177,9 @@ struct UploadPage: View {
         switch step {
         case .fix:
             Button(step.label, action: onFix)
+                .buttonStyle(PlainPillButtonStyle(font: .button, height: 56))
+        case .chooseHaul:
+            Button(step.label, action: chooseHaul)
                 .buttonStyle(PlainPillButtonStyle(font: .button, height: 56))
         case .checkAgain:
             Button(step.label, action: batch.checkAgain)
