@@ -188,10 +188,10 @@ final class ItemCollection {
     /// latest batch comes first.
     var recentHauls: [RecentHaul] {
         var first: [UUID: [Item]] = [:]
-        for item in items where first[item.haul, default: []].count < RecentHaul.thumbnailCount {
+        for item in items where first[item.haul, default: []].count < RecentHaul.shownCount {
             first[item.haul, default: []].append(item)
         }
-        return hauls.map { RecentHaul(haul: $0, thumbnails: first[$0.id] ?? []) }.sorted {
+        return hauls.map { RecentHaul(haul: $0, firstItems: first[$0.id] ?? []) }.sorted {
             ($0.haul.date, $0.newest?.loggedAt ?? .distantPast)
                 > ($1.haul.date, $1.newest?.loggedAt ?? .distantPast)
         }
@@ -203,8 +203,7 @@ final class ItemCollection {
     /// Such as "64 items · 18 hauls". Nil until there's a collection to show.
     var counts: String? {
         guard isLoaded else { return nil }
-        let items = items.count == 1 ? "1 item" : "\(items.count) items"
-        return "\(items) · \(hauls.count == 1 ? "1 haul" : "\(hauls.count) hauls")"
+        return "\(counted(items.count, "item")) · \(counted(hauls.count, "haul"))"
     }
 
     /// Whether there's a collection to show, from the phone's copy or AWS.
@@ -477,22 +476,23 @@ final class ItemCollection {
 /// A haul as the haul sheet and the Hauls view list it, with the photos that stand for it.
 struct RecentHaul: Identifiable, Equatable {
     let haul: Haul
-    /// Its first items in the collection's order, up to `thumbnailCount`.
-    let thumbnails: [Item]
+    /// Its first items in the collection's order, up to `shownCount`, whose photos stand
+    /// for it.
+    let firstItems: [Item]
 
-    static let thumbnailCount = 3
+    /// How many of its items' photos a haul card shows.
+    static let shownCount = 3
 
     var id: UUID { haul.id }
 
     /// The item it got last: all its items have the same haul date, so they're in the
     /// order they were logged.
-    var newest: Item? { thumbnails.first }
+    var newest: Item? { firstItems.first }
 
     /// What VoiceOver says for its card, such as "Vinted, Sat 12 Dec, 3 items".
     func spokenLabel(today: HaulDate) -> String {
-        let items = haul.itemCount == 1 ? "1 item" : "\(haul.itemCount) items"
-        let prettifying = thumbnails.contains(where: \.isPrettifying) ? ", prettifying" : ""
-        return "\(haul.name), \(haul.date.label(today: today)), \(items)\(prettifying)"
+        let prettifying = firstItems.contains(where: \.isPrettifying) ? ", prettifying" : ""
+        return "\(haul.name), \(haul.date.label(today: today)), \(counted(haul.itemCount, "item"))\(prettifying)"
     }
 }
 

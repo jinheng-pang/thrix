@@ -72,6 +72,21 @@ struct CollectionTests {
         await collection.load()
 
         #expect(ids(collection) == [gotSundayFirstPicked.id, gotSundayLoggedLater.id, gotSunday.id, gotLastWeek.id])
+        // Its month heading goes by the day it was got, too.
+        #expect(collection.state.items.last?.day == HaulDate(year: 2026, month: 12, day: 6))
+    }
+
+    @Test func aHaulGotLastMonthIsUnderLastMonthsHeading() async {
+        let november = Haul(
+            id: UUID(), name: "Salvos Northcote", date: HaulDate(year: 2026, month: 11, day: 30), itemCount: 1)
+        store.hauls.append(november)
+        // Logged in December.
+        store.items = [saved(daysAgo: 1, haul: november)]
+        let collection = open()
+
+        await collection.load()
+
+        #expect(collection.state.items.map { HaulMonth(containing: $0.day).title } == ["November 2026"])
     }
 
     @Test func showsThePhonesCopyStraightAway() async throws {
@@ -408,7 +423,7 @@ struct CollectionTests {
         #expect(recent[0].newest?.id == newest.id)
     }
 
-    @Test func aHaulsThumbnailsAreItsFirstThreeItemsInTheCollectionsOrder() async {
+    @Test func aHaulShowsItsFirstThreeItemsInTheCollectionsOrder() async {
         let vinted = haul("Vinted", day: 10)
         store.hauls.append(vinted)
         let batch = UUID()
@@ -421,9 +436,9 @@ struct CollectionTests {
 
         let recent = collection.recentHauls
 
-        #expect(recent[0].thumbnails.map(\.id) == [first.id, second.id, older.id])
+        #expect(recent[0].firstItems.map(\.id) == [first.id, second.id, older.id])
         // Fewer than three leave the rest of the row empty.
-        #expect(recent[1].thumbnails.map(\.id) == [onlyOne.id])
+        #expect(recent[1].firstItems.map(\.id) == [onlyOne.id])
     }
 
     // MARK: Photos and wiping

@@ -59,10 +59,10 @@ struct HaulDateTests {
         }
         var item = Item(id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: UUID(), loggedAt: .now)
 
-        #expect(RecentHaul(haul: haul(1), thumbnails: [item]).spokenLabel(today: today) == "Vinted, Yesterday, 1 item")
+        #expect(RecentHaul(haul: haul(1), firstItems: [item]).spokenLabel(today: today) == "Vinted, Yesterday, 1 item")
         item.isPrettifying = true
         #expect(
-            RecentHaul(haul: haul(4), thumbnails: [item]).spokenLabel(today: today)
+            RecentHaul(haul: haul(4), firstItems: [item]).spokenLabel(today: today)
                 == "Vinted, Yesterday, 4 items, prettifying")
     }
 

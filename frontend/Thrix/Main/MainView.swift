@@ -97,20 +97,6 @@ private struct DeletedToast: View {
     }
 }
 
-/// Hides a view without unloading it.
-struct Shown: ViewModifier {
-    let isShown: Bool
-
-    init(_ isShown: Bool) { self.isShown = isShown }
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .accessibilityHidden(!isShown)
-    }
-}
-
 private enum Tab: String {
     case collection = "Collection"
     case profile = "Profile"

@@ -17,10 +17,13 @@ struct HaulList<Chrome: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrolled: CGFloat = 0
-    /// The cards scrolled up under the month heading, or past it.
-    @State private var passedTop: Set<UUID> = []
+    /// Whether each card that has been laid out is scrolled up under the month heading, or
+    /// past it. A card added above while scrolled down isn't laid out, so isn't counted.
+    @State private var passedTop: [UUID: Bool] = [:]
 
+    /// Where the cards are measured from: the list's own frame, which doesn't scroll.
     private static var space: String { "HaulList" }
+    /// The top of the list, to jump back to.
     private static var start: String { "start" }
 
     var body: some View {
@@ -60,9 +63,7 @@ struct HaulList<Chrome: View>: View {
                 HaulCard(row: row, today: today, photo: photo) { onOpen(row.haul) }
                     .onGeometryChange(for: Bool.self) {
                         $0.frame(in: .named(Self.space)).maxY <= cover
-                    } action: { isPast in
-                        if isPast { passedTop.insert(row.id) } else { passedTop.remove(row.id) }
-                    }
+                    } action: { passedTop[row.id] = $0 }
             }
         }
         .padding(.horizontal, 20)
@@ -70,7 +71,7 @@ struct HaulList<Chrome: View>: View {
 
     /// The first card that can be seen below the month heading.
     private var topHaul: RecentHaul? {
-        hauls.first { !passedTop.contains($0.id) } ?? hauls.last
+        hauls.first { passedTop[$0.id] == false } ?? hauls.first
     }
 }
 
@@ -93,9 +94,9 @@ private struct HaulCard: View {
                 }
                 .padding(.horizontal, 4)
                 HStack(spacing: 8) {
-                    ForEach(0..<RecentHaul.thumbnailCount, id: \.self) { index in
-                        if index < row.thumbnails.count {
-                            HaulCardPhoto(item: row.thumbnails[index], photo: photo)
+                    ForEach(0..<RecentHaul.shownCount, id: \.self) { index in
+                        if index < row.firstItems.count {
+                            HaulCardPhoto(item: row.firstItems[index], photo: photo)
                         } else {
                             Color.clear
                         }
@@ -120,17 +121,11 @@ private struct HaulCardPhoto: View {
     let item: Item
     let photo: (Item) async -> UIImage?
 
-    @State private var image: UIImage?
-
     var body: some View {
-        PhotoOrBlank(image: image)
+        ItemPhoto(item: item, photo: photo)
             .clipShape(.rect(cornerRadius: 18))
             .overlay(alignment: .topTrailing) {
                 if item.isPrettifying { PrettifyBadge().padding(8) }
-            }
-            .task(id: item.mainPhoto) {
-                image = nil
-                image = await photo(item)
             }
     }
 }

@@ -11,6 +11,7 @@ struct CollectionView: View {
     let jumpToTopCount: Int
     let onLogItem: () -> Void
     let onOpen: (Item) -> Void
+    /// Opens a haul from the Hauls view.
     let onOpenHaul: (Haul) -> Void
 
     /// Items each time the app opens, then whatever was picked while it's open.
@@ -62,19 +63,24 @@ private struct FullCollection: View {
     @State private var position = PhotoGridPosition()
     @State private var headerHeight: CGFloat = 0
     @State private var monthHeight: CGFloat = 0
+    /// Go up each time that view should jump to the top: only the one shown does.
     @State private var itemsJumpCount = 0
     @State private var haulsJumpCount = 0
 
     var body: some View {
+        // Below the safe area: the space above the first row, and the part of it that still
+        // covers the rows after scrolling.
+        let top = headerHeight + monthHeight + 28
+        let topCover = monthHeight + 8
         ZStack {
             GeometryReader { screen in
                 let safe = screen.safeAreaInsets
                 ZStack(alignment: .topLeading) {
                     PhotoGrid(
                         items: items, photo: collection.photo, level: $level, position: position,
-                        top: safe.top + headerHeight + monthHeight + 28,
+                        top: safe.top + top,
                         bottom: safe.bottom + 14,
-                        topCover: safe.top + monthHeight + 8,
+                        topCover: safe.top + topCover,
                         jumpToTopCount: itemsJumpCount, onTap: onOpen
                     )
                     .ignoresSafeArea()
@@ -89,7 +95,7 @@ private struct FullCollection: View {
             HaulList(
                 hauls: collection.recentHauls, today: collection.today, photo: collection.photo,
                 jumpToTopCount: haulsJumpCount, onOpen: onOpenHaul,
-                chrome: chrome, top: headerHeight + monthHeight + 28, topCover: monthHeight + 8)
+                chrome: chrome, top: top, topCover: topCover)
                 .modifier(Shown(shown == .hauls))
         }
         .onChange(of: jumpToTopCount) {
