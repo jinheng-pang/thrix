@@ -33,12 +33,19 @@ struct HaulPageTests {
         #expect(HaulHeader(haul: haul(day: today, items: 1), today: today).detail == "Today · 1 item")
     }
 
+    @Test func aHaulAtAPlaceHasThePlacesNameAndArea() {
+        let header = HaulHeader(haul: Haul(id: UUID(), place: .savers, date: today, itemCount: 2), today: today)
+
+        #expect(header.name == "Savers Brunswick")
+        #expect(header.area == "Brunswick")
+    }
+
     @Test func theAreaLineIsHiddenWithNoPlaceOrNoArea() {
         let gift = haul("Gift from Mum", day: today, items: 2)
+        let pin = Haul(id: UUID(), place: .pin, date: today, itemCount: 2)
 
         #expect(HaulHeader(haul: gift, today: today).area == nil)
-        #expect(HaulHeader(haul: gift, area: "  ", today: today).area == nil)
-        #expect(HaulHeader(haul: gift, area: "Camberwell", today: today).area == "Camberwell")
+        #expect(HaulHeader(haul: pin, today: today).area == nil)
     }
 
     // MARK: Deleting an item

@@ -8,10 +8,9 @@ struct HaulHeader: Equatable {
     /// Such as "Sat 12 Dec · 8 items".
     let detail: String
 
-    /// `area` is its place's, once hauls have places (#13).
-    init(haul: Haul, area: String? = nil, today: HaulDate) {
+    init(haul: Haul, today: HaulDate) {
         name = haul.name
-        self.area = area.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+        area = haul.place.flatMap { $0.area.allSatisfy(\.isWhitespace) ? nil : $0.area }
         detail = haul.summary(today: today)
     }
 }
