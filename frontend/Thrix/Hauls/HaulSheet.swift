@@ -55,7 +55,7 @@ struct HaulSheet: View {
                     .strokeBorder(Color.line, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .frame(width: 48, height: 48)
                     .overlay { Image(systemName: "plus").font(.system(size: 18, weight: .medium)) }
-                HaulLines(name: "New haul", detail: "Type a name")
+                HaulLines(name: "New haul", detail: "Pick a place or type a name")
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color.muted)
@@ -85,7 +85,7 @@ struct HaulSheet: View {
         return Button { onPick(row.haul) } label: {
             HStack(spacing: 12) {
                 HaulThumbnail(item: row.newest, photo: photo)
-                HaulLines(name: row.haul.name, detail: detail)
+                HaulLines(name: row.haul.name, detail: detail, hasPlace: row.haul.place != nil)
                 if row.id == nowIn {
                     Text("Now in")
                         .font(.manrope(12, .bold))
@@ -103,15 +103,28 @@ struct HaulSheet: View {
     }
 }
 
-/// A haul's name over a line about it, such as when it was and how many items it has.
+/// A haul's name over a line about it, such as when it was and how many items it has. A
+/// haul at a place has a small pin before that line. An empty line is left out.
 struct HaulLines: View {
     let name: String
     let detail: String
+    var hasPlace = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(name).font(.label).lineLimit(1)
-            Text(detail).font(.manrope(13, .medium)).foregroundStyle(Color.muted).lineLimit(1)
+            if !detail.isEmpty || hasPlace {
+                HStack(spacing: 4) {
+                    if hasPlace {
+                        Image(systemName: "mappin")
+                            .font(.system(size: 11, weight: .bold))
+                            .accessibilityLabel("Has a place")
+                    }
+                    Text(detail).lineLimit(1)
+                }
+                .font(.manrope(13, .medium))
+                .foregroundStyle(Color.muted)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

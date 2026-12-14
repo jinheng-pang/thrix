@@ -77,6 +77,18 @@ struct HaulChoiceTests {
         #expect(batch.haul?.isNew == false)
     }
 
+    @Test func aNewHaulAtAPlaceTakesItsName() throws {
+        let today = HaulDate(year: 2026, month: 12, day: 14)
+
+        batch.makeHaul(at: .savers, on: today)
+
+        let new = try #require(batch.newHaul)
+        #expect(new.place == .savers)
+        #expect(new.name == "Savers Brunswick")
+        #expect(new.date == today)
+        #expect(batch.haul == ChosenHaul(haul: new, isNew: true))
+    }
+
     @Test func savesIntoTheChosenHaul() async {
         await passAll()
         batch.makeHaul(named: "Vinted", on: HaulDate(year: 2026, month: 12, day: 14))

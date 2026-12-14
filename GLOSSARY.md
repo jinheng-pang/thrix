@@ -53,7 +53,7 @@ All the **items** in one **account**, newest first.
 _Avoid_: Home, album, closet, library
 
 **Phone copy**:
-The **collection** as last fetched, with its **hauls**, kept on the phone with a small copy of each **main photo**, so it shows straight away and offline. Wiped when the **account** signs out or its session runs out.
+The **collection** as last fetched, with its **hauls** and their **places**, kept on the phone with a small copy of each **main photo**, so it shows straight away and offline. Wiped when the **account** signs out or its session runs out.
 _Avoid_: Cache, offline store, local database
 
 **Batch**:

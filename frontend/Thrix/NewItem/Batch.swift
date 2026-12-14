@@ -196,6 +196,14 @@ final class Batch {
         haulWasRemoved = false
     }
 
+    /// Makes a new haul at a place, which it takes its name from, and puts it in that. The
+    /// haul, and the place if it's new, are only saved with the batch.
+    func makeHaul(at place: Place, on date: HaulDate) {
+        hasStartedHaul = true
+        haul = ChosenHaul(haul: Haul(id: UUID(), place: place, date: date, itemCount: 0), isNew: true)
+        haulWasRemoved = false
+    }
+
     /// The new haul made for it, while that's the one chosen.
     var newHaul: Haul? { haul?.isNew == true ? haul?.haul : nil }
 

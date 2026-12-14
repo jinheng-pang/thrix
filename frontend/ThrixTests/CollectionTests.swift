@@ -329,6 +329,89 @@ struct CollectionTests {
         #expect(recent[0].newest?.id == newest.id)
     }
 
+    // MARK: Places
+
+    private func haul(at place: Place, day: Int) -> Haul {
+        Haul(id: UUID(), place: place, date: HaulDate(year: 2026, month: 12, day: day), itemCount: 1)
+    }
+
+    @Test func keepsPlacesOnThePhone() async {
+        let atSavers = haul(at: .savers, day: 12)
+        store.hauls.append(atSavers)
+        store.items = [saved(daysAgo: 1, haul: atSavers)]
+        await open().load()
+        store.isOffline = true
+
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.hauls == [atSavers])
+        #expect(collection.hauls.first?.name == "Savers Brunswick")
+        #expect(collection.places == [YourPlace(place: .savers, haulCount: 1)])
+    }
+
+    @Test func throwsAwayACopyFromBeforePlaces() async throws {
+        // As the version before places kept it: items and hauls, and no places file.
+        let haul = UUID()
+        let items = #"[{"id":"\#(UUID())","batch":"\#(UUID())","haul":"\#(haul)","loggedAt":800000000,"#
+            + #""position":0,"mainPhoto":"\#(UUID())","extraPhotos":[],"notes":""}]"#
+        let hauls = #"[{"id":"\#(haul)","name":"Vinted","date":"2026-12-10","itemCount":1}]"#
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(items.utf8).write(to: folder.appending(path: "items.json"))
+        try Data(hauls.utf8).write(to: folder.appending(path: "hauls.json"))
+        store.isOffline = true
+        let collection = open()
+
+        await collection.load()
+
+        #expect(collection.state == .failed)
+    }
+
+    @Test func yourPlacesAreMostRecentlyUsedFirstWithTheirHaulsCounted() async {
+        let olderAtSavers = haul(at: .savers, day: 10)
+        let atPin = haul(at: .pin, day: 11)
+        let newerAtSavers = haul(at: .savers, day: 12)
+        let vinted = haul("Vinted", day: 13)
+        store.hauls = [olderAtSavers, atPin, newerAtSavers, vinted]
+        store.items = [
+            saved(daysAgo: 4, haul: olderAtSavers), saved(daysAgo: 3, haul: atPin),
+            saved(daysAgo: 2, haul: newerAtSavers), saved(daysAgo: 1, haul: vinted),
+        ]
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.places == [
+            YourPlace(place: .savers, haulCount: 2), YourPlace(place: .pin, haulCount: 1),
+        ])
+    }
+
+    @Test func aPlaceGoesWithItsLastHaul() async throws {
+        let atPin = haul(at: .pin, day: 11)
+        store.hauls.append(atPin)
+        store.items = [saved(daysAgo: 1), saved(daysAgo: 2, haul: atPin)]
+        let collection = open()
+        await collection.load()
+        #expect(collection.places.map(\.place) == [.pin])
+
+        try await collection.delete(try #require(collection.state.items.first { $0.haul == atPin.id }))
+
+        #expect(collection.places.isEmpty)
+    }
+
+    @Test func aSavedBatchsPlaceIsOneOfYours() async throws {
+        store.items = [saved(daysAgo: 1)]
+        let collection = open()
+        await collection.load()
+
+        try await collection.save(try batch(1, into: .new(at: .savers))) { _, _ in }
+
+        #expect(collection.places == [YourPlace(place: .savers, haulCount: 1)])
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(nextTime.places == collection.places)
+    }
+
     // MARK: Photos and wiping
 
     /// An item on AWS with a link to its photo, as it comes in the list.
@@ -795,7 +878,7 @@ struct CollectionTests {
 
 extension Haul {
     fileprivate func counting(_ itemCount: Int) -> Haul {
-        Haul(id: id, name: name, date: date, itemCount: itemCount)
+        with(itemCount: itemCount)
     }
 }
 
@@ -862,7 +945,7 @@ private final class FakeItemStore {
     private var listedHauls: [Haul] {
         hauls.compactMap { haul in
             let count = items.count { $0.haul == haul.id }
-            return count == 0 ? nil : Haul(id: haul.id, name: haul.name, date: haul.date, itemCount: count)
+            return count == 0 ? nil : haul.with(itemCount: count)
         }
     }
 

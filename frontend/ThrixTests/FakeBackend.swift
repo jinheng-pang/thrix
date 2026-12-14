@@ -25,9 +25,14 @@ final class FakeBackend {
 
     /// Saved batches, by ID, each with its items in order. Each item has its haul's ID.
     private(set) var batches: [UUID: [[String: Any]]] = [:]
-    /// Each haul's name and date, by ID as the app sends it. A haul is only there while
-    /// it has items.
+    /// Each haul's name or place, and date, by ID as the app sends it. A haul is only
+    /// listed while it has items.
     private var haulDetails: [String: [String: Any]] = [:]
+    /// Each place's details, by ID as the app sends it. A place is only listed while a
+    /// haul with items is at it.
+    private var placeDetails: [String: [String: Any]] = [:]
+    /// The haul sent with each batch saved, in order.
+    private(set) var sentHauls: [[String: Any]] = []
     /// When each batch was first saved.
     private var logged: [UUID: Date] = [:]
     /// How many items come in each page of the collection.
@@ -118,24 +123,35 @@ final class FakeBackend {
         guard let chosen, let id = chosen["id"] as? String else {
             return (400, ["error": "A batch needs a haul with an ID"])
         }
+        sentHauls.append(chosen)
         // Saving again keeps the haul it was first saved in, while that's there.
         let earlier = (batches[batch]?.first?["haul"] as? String).flatMap { haulCount($0) > 0 ? $0 : nil }
         let haul = earlier ?? id
         if earlier == nil, haulCount(id) == 0 {
-            guard let name = chosen["name"] as? String, let date = chosen["date"] as? String else {
+            guard let date = chosen["date"] as? String else {
                 return (409, ["error": "The haul was removed", "removedHaul": id])
             }
-            haulDetails[id] = ["id": id, "name": name, "date": date]
+            if let place = chosen["place"] as? [String: Any], let placeID = place["id"] as? String {
+                // A place keeps its details while it's used, and is brought back if it went.
+                if placeHaulCount(placeID) == 0 { placeDetails[placeID] = place }
+                haulDetails[id] = ["id": id, "place": placeID, "date": date]
+            } else if let name = chosen["name"] as? String {
+                haulDetails[id] = ["id": id, "name": name, "date": date]
+            } else {
+                return (400, ["error": "A new haul needs a name or a place"])
+            }
         }
         let isNew = batches[batch] == nil
         loggedToday += items.count - (batches[batch]?.count ?? 0)
         batches[batch] = items.map { $0.merging(["haul": haul]) { $1 } }
         if isNew { logged[batch] = now }
         let loggedAt = Self.javaScriptTime.string(from: logged[batch]!)
-        return (isNew ? 201 : 200, [
+        var reply: [String: Any] = [
             "items": batches[batch]!.map { $0.merging(["loggedAt": loggedAt]) { $1 } },
             "haul": listedHaul(haul),
-        ])
+        ]
+        if let place = haulDetails[haul]?["place"] as? String { reply["place"] = listedPlace(place) }
+        return (isNew ? 201 : 200, reply)
     }
 
     private nonisolated(unsafe) static let javaScriptTime = {
@@ -158,6 +174,7 @@ final class FakeBackend {
         } else {
             // Every haul comes with the last page.
             reply["hauls"] = haulDetails.keys.filter { haulCount($0) > 0 }.sorted().map(listedHaul)
+            reply["places"] = placeDetails.keys.filter { placeHaulCount($0) > 0 }.sorted().map(listedPlace)
         }
         return (200, reply)
     }
@@ -165,6 +182,15 @@ final class FakeBackend {
     /// How many items a haul has.
     private func haulCount(_ id: String) -> Int {
         batches.values.joined().count { $0["haul"] as? String == id }
+    }
+
+    /// How many hauls with items are at a place.
+    private func placeHaulCount(_ id: String) -> Int {
+        haulDetails.values.count { $0["place"] as? String == id && haulCount($0["id"] as? String ?? "") > 0 }
+    }
+
+    private func listedPlace(_ id: String) -> [String: Any] {
+        (placeDetails[id] ?? [:]).merging(["haulCount": placeHaulCount(id)]) { $1 }
     }
 
     private func listedHaul(_ id: String) -> [String: Any] {

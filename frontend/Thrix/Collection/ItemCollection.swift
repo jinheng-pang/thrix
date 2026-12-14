@@ -178,6 +178,18 @@ final class ItemCollection {
         }
     }
 
+    /// Every place a haul is from, most recently used first, by the order of `recentHauls`.
+    /// The phone has the whole collection, so a place goes with its last haul.
+    var places: [YourPlace] {
+        var order: [Place] = []
+        var counts: [UUID: Int] = [:]
+        for case let place? in recentHauls.map(\.haul.place) {
+            if counts[place.id] == nil { order.append(place) }
+            counts[place.id, default: 0] += 1
+        }
+        return order.map { YourPlace(place: $0, haulCount: counts[$0.id] ?? 0) }
+    }
+
     /// Whether there's a collection to show, from the phone's copy or AWS.
     var isLoaded: Bool {
         if case .loaded = state { true } else { false }
@@ -448,6 +460,14 @@ struct RecentHaul: Identifiable, Equatable {
     let newest: Item?
 
     var id: UUID { haul.id }
+}
+
+/// One of the account's places, with how many hauls are from it.
+struct YourPlace: Equatable, Identifiable, Sendable {
+    let place: Place
+    let haulCount: Int
+
+    var id: UUID { place.id }
 }
 
 /// Saves a batch, telling `progress` how many of its photos are in. Throws if nothing

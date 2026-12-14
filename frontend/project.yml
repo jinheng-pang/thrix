@@ -25,6 +25,7 @@ targets:
         # The design bible only has a light theme.
         INFOPLIST_KEY_UIUserInterfaceStyle: Light
         INFOPLIST_KEY_NSCameraUsageDescription: Take photos of your thrift finds to log them.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Thrix uses your location to show shops and markets near you.
     scheme:
       testTargets:
         - ThrixTests
