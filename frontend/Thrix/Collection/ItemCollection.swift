@@ -208,8 +208,8 @@ final class ItemCollection {
     }
 
     /// One haul's items, in the collection's order.
-    func items(in haul: UUID) -> [Item] {
-        items.filter { $0.haul == haul }
+    func items(in haulID: UUID) -> [Item] {
+        items.filter { $0.haul == haulID }
     }
 
     /// The day it is where the phone is, which haul dates are shown against.

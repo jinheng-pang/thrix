@@ -15,6 +15,7 @@ struct AfterDeleting: Equatable {
     enum Toast: Equatable {
         /// My collection, under the pages.
         case collection
+        /// The haul's page the item was opened from, which is still there.
         case haulPage
     }
 }

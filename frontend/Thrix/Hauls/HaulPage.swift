@@ -13,17 +13,27 @@ struct HaulPage: View {
     let onGone: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    /// The haul and its items as last seen, for while the page leaves once it's gone.
-    @State private var kept: (haul: Haul, items: [Item])?
+    /// The haul and its items as last seen, so they stay while the page leaves once it's
+    /// gone.
+    @State private var lastSeen: (haul: Haul, items: [Item])?
     /// Deletes before the page opened, which aren't said here.
     @State private var deletedBefore: Int
+    /// Whether the new item picker is open, from Add buys.
     @State private var isAddingBuys = false
+    /// Whether this page is the one on top, not under an item's page.
     @State private var isShowing = false
+    /// Whether it's saying the haul was deleted.
     @State private var isGone = false
+    /// Whether the name in the header has scrolled up under the top bar, so it shows there.
     @State private var isNameUnderBar = false
+    /// Whether it has checked for changes since it opened.
+    @State private var hasChecked = false
+    /// Goes up each time the page should jump to the top.
     @State private var jumpToTopCount = 0
 
+    /// Where the name is measured from: the scroll view's own frame, which doesn't scroll.
     private static var space: String { "HaulPage" }
+    /// The top of the page, to jump back to.
     private static var start: String { "start" }
 
     init(
@@ -35,13 +45,14 @@ struct HaulPage: View {
         self.deletedCount = deletedCount
         self.onOpen = onOpen
         self.onGone = onGone
-        _kept = State(initialValue: collection.haul(haulID).map { ($0, collection.items(in: haulID)) })
+        _lastSeen = State(initialValue: collection.haul(haulID).map { ($0, collection.items(in: haulID)) })
         _deletedBefore = State(initialValue: deletedCount)
     }
 
-    private var haul: Haul? { collection.haul(haulID) ?? kept?.haul }
+    /// As the collection has it now, or as last seen once it's gone.
+    private var haul: Haul? { collection.haul(haulID) ?? lastSeen?.haul }
     private var items: [Item] {
-        collection.haul(haulID) == nil ? kept?.items ?? [] : collection.items(in: haulID)
+        collection.haul(haulID) == nil ? lastSeen?.items ?? [] : collection.items(in: haulID)
     }
 
     var body: some View {
@@ -65,7 +76,7 @@ struct HaulPage: View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
-        .overlay(alignment: .bottom) { bottom }
+        .overlay(alignment: .bottom) { addBuys }
         .background(Color.paper)
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
@@ -89,20 +100,34 @@ struct HaulPage: View {
         }
         .onDisappear { isShowing = false }
         .onChange(of: collection.haul(haulID)) { _, now in
-            if let now { kept = (now, collection.items(in: haulID)) } else { sayIfGone() }
+            if let now { lastSeen = (now, collection.items(in: haulID)) } else { sayIfGone() }
         }
         .onChange(of: collection.items(in: haulID)) { _, now in
-            if let haul = collection.haul(haulID) { kept = (haul, now) }
+            if let haul = collection.haul(haulID) { lastSeen = (haul, now) }
         }
-        // Quietly takes on changes, as the collection does. Offline, the copy stays.
-        .task { await collection.load() }
+        // Quietly takes on changes when it opens, as the collection does. Offline, the copy
+        // stays.
+        .task {
+            guard !hasChecked else { return }
+            hasChecked = true
+            await collection.load()
+        }
     }
 
     /// Says the haul was deleted, if it's gone while this page is the one showing. Gone
     /// with an item deleted here, the page has already left.
     private func sayIfGone() {
-        guard collection.isLoaded, collection.haul(haulID) == nil, isShowing, !isAddingBuys else { return }
-        isGone = true
+        guard isGoneHere else { return }
+        Task {
+            // An alert raised while the page is still coming back wouldn't show. A swipe
+            // back that was let go of leaves it covered.
+            try? await Task.sleep(for: .milliseconds(500))
+            if isGoneHere { isGone = true }
+        }
+    }
+
+    private var isGoneHere: Bool {
+        collection.isLoaded && collection.haul(haulID) == nil && isShowing && !isAddingBuys
     }
 
     private func topBar(name: String?) -> some View {
@@ -136,15 +161,16 @@ struct HaulPage: View {
                 } action: { isNameUnderBar = $0 }
                 .padding(.bottom, 10)
             if let area = header.area {
-                meta(area, systemImage: "mappin")
+                metaLine(area, systemImage: "mappin")
                     .padding(.bottom, 6)
             }
-            meta(header.detail, systemImage: "calendar")
+            metaLine(header.detail, systemImage: "calendar")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func meta(_ text: String, systemImage: String) -> some View {
+    /// A grey line under the name, with an icon.
+    private func metaLine(_ text: String, systemImage: String) -> some View {
         Label {
             Text(text)
         } icon: {
@@ -167,7 +193,8 @@ struct HaulPage: View {
         }
     }
 
-    private var bottom: some View {
+    /// Add buys, floating over a fade, with "Item deleted" above it after a delete.
+    private var addBuys: some View {
         ZStack(alignment: .bottom) {
             LinearGradient(
                 stops: [.init(color: .paper.opacity(0), location: 0), .init(color: .paper, location: 0.55)],

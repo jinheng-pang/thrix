@@ -9,9 +9,10 @@ struct MainView: View {
     @State private var jumpToTopCount = 0
     @State private var pages: [Page] = []
     @State private var isLogging = false
-    /// How many items have been deleted with My collection or a haul page to go back to,
-    /// so "Item deleted" shows there after each.
+    /// How many items have been deleted with My collection to go back to, so "Item
+    /// deleted" shows there after each.
     @State private var deletedCount = 0
+    /// The same for a haul's page to go back to.
     @State private var haulPageDeletedCount = 0
 
     init(account: Account, collection: ItemCollection) {
@@ -68,9 +69,9 @@ struct MainView: View {
 
     /// Back to where the deleted item was opened from, with its tile gone.
     private func showDeleted() {
-        let after = pages.afterDeleting { collection.haul($0) != nil }
-        pages = after.pages
-        switch after.toast {
+        let next = pages.afterDeleting { collection.haul($0) != nil }
+        pages = next.pages
+        switch next.toast {
         case .collection: deletedCount += 1
         case .haulPage: haulPageDeletedCount += 1
         }
