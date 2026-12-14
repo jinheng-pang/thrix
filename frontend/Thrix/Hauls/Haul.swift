@@ -85,8 +85,7 @@ extension Haul {
 
     /// Such as "Sat 12 Dec · 3 items", or "… 3 items so far" while more are being added.
     func summary(today: HaulDate, soFar: Bool = false) -> String {
-        let items = itemCount == 1 ? "1 item" : "\(itemCount) items"
-        return "\(date.label(today: today)) · \(items)\(soFar ? " so far" : "")"
+        "\(date.label(today: today)) · \(counted(itemCount, "item"))\(soFar ? " so far" : "")"
     }
 }
 
@@ -95,4 +94,9 @@ extension ChosenHaul {
     func summary(today: HaulDate) -> String {
         isNew ? "\(haul.date.label(today: today)) · New" : haul.summary(today: today, soFar: true)
     }
+}
+
+/// Such as "1 item" or "3 items".
+func counted(_ count: Int, _ thing: String) -> String {
+    count == 1 ? "1 \(thing)" : "\(count) \(thing)s"
 }

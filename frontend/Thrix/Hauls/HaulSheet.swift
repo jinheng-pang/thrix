@@ -67,7 +67,7 @@ struct HaulSheet: View {
     }
 
     private var list: some View {
-        let rows = (newHaul.map { [RecentHaul(haul: $0, newest: nil)] } ?? [])
+        let rows = (newHaul.map { [RecentHaul(haul: $0, firstItems: [])] } ?? [])
             + hauls.filter { $0.id != newHaul?.id }
         return VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -135,17 +135,11 @@ private struct HaulThumbnail: View {
     let item: Item?
     let photo: (Item) async -> UIImage?
 
-    @State private var image: UIImage?
-
     var body: some View {
-        PhotoOrBlank(image: image)
+        ItemPhoto(item: item, photo: photo)
             .frame(width: 48, height: 48)
             .clipShape(.rect(cornerRadius: 14))
             .shadow(color: .black.opacity(0.08), radius: 3, y: 2)
-            .task(id: item?.mainPhoto) {
-                image = nil
-                if let item { image = await photo(item) }
-            }
             .accessibilityHidden(true)
     }
 }

@@ -29,6 +29,43 @@ struct HaulDateTests {
         #expect(HaulDate(moment, in: london) == today)
     }
 
+    @Test func todayAndMonthsAreThePlainDayWhereverThePhoneIs() throws {
+        // 11 pm on New Year's Eve in London is already 1 pm on New Year's Day on Kiritimati.
+        let moment = try Date("2026-12-31T23:00:00Z", strategy: .iso8601)
+        let today = HaulDate(moment, in: try #require(TimeZone(identifier: "Pacific/Kiritimati")))
+        let newYear = HaulDate(year: 2027, month: 1, day: 1)
+
+        #expect(newYear.label(today: today) == "Today")
+        #expect(HaulDate(year: 2026, month: 12, day: 31).label(today: today) == "Yesterday")
+        #expect(HaulDate(year: 2026, month: 12, day: 12).label(today: today) == "Sat 12 Dec 2026")
+        #expect(HaulMonth(containing: newYear).title == "January 2027")
+        #expect(HaulMonth(containing: HaulDate(year: 2026, month: 12, day: 31)).title == "December 2026")
+    }
+
+    @Test func aTileSaysItsHaulAndHaulDate() {
+        let item = Item(
+            id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: UUID(), loggedAt: .now,
+            haulName: "Savers Brunswick", haulDate: HaulDate(year: 2026, month: 12, day: 12))
+        #expect(item.spokenLabel(today: today) == "Item from Savers Brunswick, Sat 12 Dec")
+
+        var prettifying = item
+        prettifying.isPrettifying = true
+        #expect(prettifying.spokenLabel(today: today) == "Item from Savers Brunswick, Sat 12 Dec, prettifying")
+    }
+
+    @Test func aHaulCardIsReadAsOne() {
+        let haul = { (count: Int) in
+            Haul(id: UUID(), name: "Vinted", date: HaulDate(year: 2026, month: 12, day: 13), itemCount: count)
+        }
+        var item = Item(id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: UUID(), loggedAt: .now)
+
+        #expect(RecentHaul(haul: haul(1), firstItems: [item]).spokenLabel(today: today) == "Vinted, Yesterday, 1 item")
+        item.isPrettifying = true
+        #expect(
+            RecentHaul(haul: haul(4), firstItems: [item]).spokenLabel(today: today)
+                == "Vinted, Yesterday, 4 items, prettifying")
+    }
+
     @Test func saysTheDayInFullOrHowLongAgo() {
         #expect(today.detail(today: today) == "Mon 14 Dec 2026")
         #expect(HaulDate(year: 2026, month: 12, day: 13).detail(today: today) == "Sun 13 Dec 2026")

@@ -57,6 +57,38 @@ struct CollectionTests {
         #expect(ids(collection) == [first.id, second.id, old.id])
     }
 
+    @Test func showsTheNewestHaulDateFirstThenTheNewestLogged() async {
+        // Logged yesterday, but got last week.
+        let lastWeek = haul("Vinted", day: 6)
+        store.hauls.append(lastWeek)
+        let batch = UUID()
+        let gotLastWeek = saved(daysAgo: 1, haul: lastWeek)
+        let gotSunday = saved(daysAgo: 5)
+        let gotSundayLoggedLater = saved(daysAgo: 2, batch: batch, position: 1)
+        let gotSundayFirstPicked = saved(daysAgo: 2, batch: batch, position: 0)
+        store.items = [gotLastWeek, gotSunday, gotSundayLoggedLater, gotSundayFirstPicked]
+        let collection = open()
+
+        await collection.load()
+
+        #expect(ids(collection) == [gotSundayFirstPicked.id, gotSundayLoggedLater.id, gotSunday.id, gotLastWeek.id])
+        // Its month heading goes by the day it was got, too.
+        #expect(collection.state.items.last?.day == HaulDate(year: 2026, month: 12, day: 6))
+    }
+
+    @Test func aHaulGotLastMonthIsUnderLastMonthsHeading() async {
+        let november = Haul(
+            id: UUID(), name: "Salvos Northcote", date: HaulDate(year: 2026, month: 11, day: 30), itemCount: 1)
+        store.hauls.append(november)
+        // Logged in December.
+        store.items = [saved(daysAgo: 1, haul: november)]
+        let collection = open()
+
+        await collection.load()
+
+        #expect(collection.state.items.map { HaulMonth(containing: $0.day).title } == ["November 2026"])
+    }
+
     @Test func showsThePhonesCopyStraightAway() async throws {
         let kept = saved(daysAgo: 1)
         store.items = [kept]
@@ -146,6 +178,21 @@ struct CollectionTests {
         #expect(items.prefix(2).map(\.notes) == ["Item 0", "Item 1"])
     }
 
+    @Test func savedItemsGoInTheirHaulDatesPlace() async throws {
+        let lastWeek = haul("Vinted", day: 6)
+        store.hauls.append(lastWeek)
+        let gotLastWeek = saved(daysAgo: 3, haul: lastWeek)
+        let gotSunday = saved(daysAgo: 1)
+        store.items = [gotLastWeek, gotSunday]
+        let collection = open()
+        await collection.load()
+        let new = try batch(1, into: .saved(lastWeek))
+
+        try await collection.save(new) { _, _ in }
+
+        #expect(ids(collection) == [gotSunday.id, new.items[0].id, gotLastWeek.id])
+    }
+
     @Test func savedItemsTakeTheDateAWSGaveThem() async throws {
         let old = saved(daysAgo: 1)
         store.items = [old]
@@ -215,6 +262,25 @@ struct CollectionTests {
         #expect(collection.hauls == [FakeItemStore.market.counting(2)])
     }
 
+    @Test func countsItemsAndHaulsWithSingulars() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let onlyInVinted = saved(daysAgo: 2, haul: vinted)
+        // Its haul is missing, so it's counted as an item but in no haul.
+        store.items = [saved(daysAgo: 1), saved(daysAgo: 3), onlyInVinted, saved(daysAgo: 4, haul: haul("Gone", day: 1))]
+        let collection = open()
+        #expect(collection.counts == nil)
+        await collection.load()
+        #expect(collection.counts == "4 items · 2 hauls")
+
+        try await collection.delete(Item(onlyInVinted))
+        #expect(collection.counts == "3 items · 1 haul")
+        #expect(collection.recentHauls.map(\.haul.name) == ["Camberwell Sunday Market"])
+
+        for item in collection.state.items.dropFirst() { try await collection.delete(item) }
+        #expect(collection.counts == "1 item · 1 haul")
+    }
+
     @Test func keepsHaulsOnThePhone() async {
         store.items = [saved(daysAgo: 1)]
         await open().load()
@@ -275,6 +341,35 @@ struct CollectionTests {
         #expect(collection.hauls == [FakeItemStore.market])
     }
 
+    @Test func aHaulsItemsComeInTheItemsOrder() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let batch = UUID()
+        let older = saved(daysAgo: 3, haul: vinted)
+        let secondPicked = saved(daysAgo: 1, batch: batch, position: 1, haul: vinted)
+        let firstPicked = saved(daysAgo: 1, batch: batch, position: 0, haul: vinted)
+        store.items = [older, saved(daysAgo: 2), secondPicked, firstPicked]
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.haul(vinted.id) == vinted.counting(3))
+        #expect(collection.items(in: vinted.id).map(\.id) == [firstPicked.id, secondPicked.id, older.id])
+    }
+
+    @Test func aHaulGoneOnAnotherPhoneIsNoLongerThere() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        store.items = [saved(daysAgo: 1), saved(daysAgo: 2, haul: vinted)]
+        let collection = open()
+        await collection.load()
+
+        store.items.removeAll { $0.haul == vinted.id }
+        await collection.load()
+
+        #expect(collection.haul(vinted.id) == nil)
+        #expect(collection.items(in: vinted.id).isEmpty)
+    }
+
     @Test func aRemovedHaulGoesWhenSavingFindsIt() async throws {
         let vinted = haul("Vinted", day: 10)
         store.hauls.append(vinted)
@@ -292,6 +387,24 @@ struct CollectionTests {
         #expect(collection.hauls == [FakeItemStore.market])
     }
 
+    @Test func anItemWhoseHaulIsMissingGoesByItsDateLoggedAndIsInNoHaul() async throws {
+        let lastWeek = haul("Vinted", day: 6)
+        store.hauls.append(lastWeek)
+        let gotSunday = saved(daysAgo: 4)
+        let gotLastWeek = saved(daysAgo: 1, haul: lastWeek)
+        // Logged on 9 or 10 December, wherever the phone is: between the two hauls.
+        let noHaul = saved(daysAgo: 2, haul: haul("Gone", day: 1))
+        store.items = [gotSunday, gotLastWeek, noHaul]
+        let collection = open()
+
+        await collection.load()
+
+        #expect(ids(collection) == [gotSunday.id, noHaul.id, gotLastWeek.id])
+        #expect(collection.recentHauls.map(\.haul.name) == ["Camberwell Sunday Market", "Vinted"])
+        let shown = try #require(collection.state.items.first { $0.id == noHaul.id })
+        #expect(shown.haulName == nil)
+    }
+
     @Test func startsOnTheHaulOfTodaysLatestBatch() async {
         let vinted = haul("Vinted", day: 10)
         store.hauls.append(vinted)
@@ -300,6 +413,16 @@ struct CollectionTests {
         await collection.load()
 
         #expect(collection.startingHaul == FakeItemStore.market)
+    }
+
+    @Test func startsOnTheHaulOfTodaysLatestBatchEvenIfItsHaulIsOlder() async {
+        let lastWeek = haul("Vinted", day: 6)
+        store.hauls.append(lastWeek)
+        store.items = [saved(daysAgo: 0.01), saved(daysAgo: 0, haul: lastWeek)]
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.startingHaul?.id == lastWeek.id)
     }
 
     @Test func startsOnNoHaulIfNothingWasSavedToday() async {
@@ -410,6 +533,24 @@ struct CollectionTests {
         let nextTime = open()
         await nextTime.load()
         #expect(nextTime.places == collection.places)
+    }
+
+    @Test func aHaulShowsItsFirstThreeItemsInTheCollectionsOrder() async {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let batch = UUID()
+        let older = saved(daysAgo: 3), second = saved(daysAgo: 1, batch: batch, position: 1)
+        let first = saved(daysAgo: 1, batch: batch, position: 0), oldest = saved(daysAgo: 5)
+        let onlyOne = saved(daysAgo: 2, haul: vinted)
+        store.items = [older, oldest, onlyOne, second, first]
+        let collection = open()
+        await collection.load()
+
+        let recent = collection.recentHauls
+
+        #expect(recent[0].firstItems.map(\.id) == [first.id, second.id, older.id])
+        // Fewer than three leave the rest of the row empty.
+        #expect(recent[1].firstItems.map(\.id) == [onlyOne.id])
     }
 
     // MARK: Photos and wiping

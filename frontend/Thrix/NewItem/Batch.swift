@@ -34,10 +34,13 @@ final class Batch {
     init(
         loadPick: @escaping (PhotosPickerItem) async throws -> LoadedPhoto,
         checkPhoto: @escaping (LoadedPhoto, _ problems: [PhotoProblem]) async throws -> PhotoProblem?,
-        saveItems: @escaping SaveBatch
+        saveItems: @escaping SaveBatch,
+        startingOn haul: Haul? = nil
     ) {
         self.saveItems = saveItems
         steps = PhotoSteps(load: loadPick, check: checkPhoto)
+        // Such as from a haul's page. Otherwise the upload page picks where it starts.
+        if let haul { start(on: haul) }
     }
 
     /// Each item's main photo.

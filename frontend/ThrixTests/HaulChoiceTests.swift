@@ -36,6 +36,20 @@ struct HaulChoiceTests {
         #expect(batch.nextStep == .save(itemCount: 2))
     }
 
+    @Test func addBuysStartsOnItsHaulWhichCanStillBeChanged() {
+        let batch = Batch(
+            loadPick: FakeLibrary().load, checkPhoto: check.check, saveItems: saving.save,
+            startingOn: vinted)
+        #expect(batch.haul == .saved(vinted))
+
+        // The upload page's usual start, today's latest haul, doesn't replace it.
+        batch.start(on: market)
+        #expect(batch.haul == .saved(vinted))
+
+        batch.choose(market)
+        #expect(batch.haul == .saved(market))
+    }
+
     @Test func photoProblemsComeFirst() async {
         #expect(batch.nextStep == .checking)
         await check.pass()
