@@ -62,9 +62,9 @@ struct HaulRecord: Codable, Equatable, Sendable {
 
     /// The haul, with its place from `places`. Nil if its place isn't there, or it has
     /// neither a place nor a name.
-    func haul(places: [UUID: Place]) -> Haul? {
+    func haul(places: [Place]) -> Haul? {
         if let place {
-            return places[place].map { Haul(id: id, place: $0, date: date, itemCount: itemCount) }
+            return places.first { $0.id == place }.map { Haul(id: id, place: $0, date: date, itemCount: itemCount) }
         }
         return name.map { Haul(id: id, name: $0, date: date, itemCount: itemCount) }
     }

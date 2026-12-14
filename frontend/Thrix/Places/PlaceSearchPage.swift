@@ -35,6 +35,7 @@ struct PlaceSearchPage: View {
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
         .task { await search.open() }
+        .onDisappear { typing?.cancel() }
         .onChange(of: text) {
             typing?.cancel()
             typing = Task { await search.type(text) }

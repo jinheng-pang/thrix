@@ -67,8 +67,8 @@ private final class PhoneLocation: NSObject, CLLocationManagerDelegate {
             group.addTask {
                 do {
                     for try await update in CLLocationUpdate.liveUpdates() {
-                        if let place = update.location {
-                            return Spot(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
+                        if let fix = update.location {
+                            return Spot(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
                         }
                     }
                 } catch {}

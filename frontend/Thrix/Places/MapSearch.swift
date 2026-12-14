@@ -42,9 +42,9 @@ extension MapSearch {
 }
 
 extension MapPlace {
-    /// A shop or market Apple Maps found, if it has a name.
+    /// A shop or market Apple Maps found, if it has a name that isn't blank.
     fileprivate init?(_ item: MKMapItem) {
-        guard let name = item.name, !name.isEmpty else { return nil }
+        guard let name = item.name, !name.trimmed.isEmpty else { return nil }
         let placemark = item.placemark
         var appleId: String?
         if #available(iOS 18, *) { appleId = item.identifier?.rawValue }

@@ -116,6 +116,18 @@ struct PlaceSearchTests {
         #expect(names(search.mapSection?.rows) == ["Salvos Stores Brunswick"])
     }
 
+    @Test func comingBackBeforeItsOpenedDoesNothing() async {
+        // The location prompt makes the page go inactive and back while it's still opening.
+        location.access = .notAsked
+        let search = PlaceSearch(
+            places: [], location: location.stand, mapSearch: map.stand, usesMiles: false, pause: {})
+        location.access = .on
+
+        await search.refresh()
+
+        #expect(map.searches.isEmpty)
+    }
+
     // MARK: Near you
 
     @Test func nearYouSearchesForOpShopsAroundYou() async {
@@ -222,6 +234,18 @@ struct PlaceSearchTests {
         #expect(map.searches.count == before)
         // Your places filter straight away.
         #expect(names(search.yourRows) == ["Savers Brunswick"])
+    }
+
+    @Test func aSearchCancelledByMoreTypingDoesntSayItFailed() async {
+        map.found["savers"] = [Self.found("Savers Brunswick", metres: 600)]
+        let search = await open()
+        await search.type("savers")
+        // Typing again cancels the search underway, which then throws.
+        map.whileSearching = { withUnsafeCurrentTask { $0?.cancel() } }
+
+        await Task { await search.type("savers ") }.value
+
+        #expect(search.mapSection?.content != .message("Can't search the map right now."))
     }
 
     @Test func nothingOnTheMapSaysSo() async {
@@ -385,6 +409,7 @@ final class FakeMapSearch {
         MapSearch { query, near in
             self.searches.append((query, near))
             self.whileSearching?()
+            try Task.checkCancellation()
             if self.isOffline { throw URLError(.notConnectedToInternet) }
             return self.found[query] ?? []
         }

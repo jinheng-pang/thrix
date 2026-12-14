@@ -63,12 +63,7 @@ struct UploadPage: View {
         .onChange(of: collection.isLoaded) { startHaul() }
         .sheet(isPresented: $isChoosingHaul, onDismiss: openNewHaul) { haulSheet }
         .fullScreenCover(isPresented: $isMakingHaul) {
-            NewHaulPage(places: collection.places) { origin, date in
-                switch origin {
-                case .place(let place): batch.makeHaul(at: place, on: date)
-                case .named(let name): batch.makeHaul(named: name, on: date)
-                }
-            }
+            NewHaulPage(places: collection.places) { origin, date in batch.makeHaul(origin, on: date) }
         }
         .onDisappear { batch.forgetRemovedItem() }
     }

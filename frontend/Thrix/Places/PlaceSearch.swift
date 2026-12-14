@@ -128,8 +128,9 @@ final class PlaceSearch {
     }
 
     /// When the page comes back, as from Settings: if location was turned on or off, it
-    /// starts again.
+    /// starts again. Not while it's still opening, which the location prompt can look like.
     func refresh() async {
+        guard isOpen else { return }
         let now = location.access()
         guard now != access else { return }
         access = now
@@ -176,11 +177,17 @@ final class PlaceSearch {
         }
         nearby = .searching
         // All at once, then in the order of the words, so the same finds come out the same.
-        let searches = Self.nearbyWords.map { words in Task { try? await mapSearch.search(words, here) } }
-        var worked: [[MapPlace]] = []
-        for search in searches {
-            if let places = await search.value { worked.append(places) }
+        let search = mapSearch.search
+        let results = await withTaskGroup(of: (Int, [MapPlace]?).self) { group in
+            for (index, words) in Self.nearbyWords.enumerated() {
+                group.addTask { (index, try? await search(words, here)) }
+            }
+            var results: [(Int, [MapPlace]?)] = []
+            for await result in group { results.append(result) }
+            return results
         }
+        guard !Task.isCancelled else { return }
+        let worked = results.sorted { $0.0 < $1.0 }.compactMap(\.1)
         var found: [MapPlace] = []
         for place in worked.joined() where !found.contains(where: place.isSame) { found.append(place) }
         guard !worked.isEmpty else {
@@ -201,8 +208,8 @@ final class PlaceSearch {
         } catch {
             found = .failed
         }
-        // Something else has been typed since.
-        guard query == self.query else { return }
+        // Something else has been typed since, which has its own search.
+        guard !Task.isCancelled, query == self.query else { return }
         typed = found
     }
 }

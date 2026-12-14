@@ -101,5 +101,5 @@ struct Spot: Hashable, Sendable {
 
 extension String {
     /// Without spaces or line breaks at either end.
-    fileprivate var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }

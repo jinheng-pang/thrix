@@ -75,8 +75,7 @@ struct ItemStorage {
         }
         let saved = try SavedItem.decoder.decode(Saved.self, from: reply.data)
         let chosen = batch.haul.haul
-        let places = Dictionary(
-            [saved.place, chosen.place].compactMap { $0 }.map { ($0.id, $0) }) { first, _ in first }
+        let places = [saved.place, chosen.place].compactMap { $0 }
         return BatchSaved(
             loggedAt: saved.items.first?.loggedAt ?? .now,
             haul: saved.haul?.haul(places: places) ?? chosen.with(itemCount: 0))
@@ -99,8 +98,7 @@ struct ItemStorage {
             places += page.places ?? []
             after = page.next
         } while after != nil
-        let byID = Dictionary(places.map { ($0.id, $0) }) { first, _ in first }
-        return CollectionOnAWS(items: items, hauls: hauls.compactMap { $0.haul(places: byID) })
+        return CollectionOnAWS(items: items, hauls: hauls.compactMap { $0.haul(places: places) })
     }
 
     /// Downloads an item's small main photo, by the link it was fetched with. Throws

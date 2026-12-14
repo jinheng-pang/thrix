@@ -33,8 +33,7 @@ final class PhoneCopy {
             let records = try? JSONDecoder().decode([HaulRecord].self, from: hauls),
             let places = try? JSONDecoder().decode([Place].self, from: places)
         else { return nil }
-        let byID = Dictionary(places.map { ($0.id, $0) }) { first, _ in first }
-        let kept = records.compactMap { $0.haul(places: byID) }
+        let kept = records.compactMap { $0.haul(places: places) }
         // A haul whose place is missing means the copy is broken.
         guard kept.count == records.count else { return nil }
         return (items, kept)
