@@ -14,6 +14,10 @@ extension Color {
     /// Where a photo will be, once it loads.
     static let blank = Color(hex: 0xE6E3DC)
     static let off = Color(hex: 0xD3D1CC)
+    /// Behind an icon in a card.
+    static let well = Color(hex: 0xEEEDE9)
+    /// Days and arrows that can't be picked.
+    static let unavailable = Color(hex: 0xC4C2BD)
     static let danger = Color(hex: 0xB33525)
     static let dangerOutline = Color(hex: 0xF0C9C2)
 

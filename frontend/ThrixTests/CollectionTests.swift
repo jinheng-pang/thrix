@@ -31,9 +31,11 @@ struct CollectionTests {
             isSignedIn: { [store] in store.isSignedIn }, now: { [clock] in clock.now })
     }
 
-    private func saved(daysAgo: Double, batch: UUID = UUID(), position: Int = 0) -> SavedItem {
+    private func saved(
+        daysAgo: Double, batch: UUID = UUID(), position: Int = 0, haul: Haul = FakeItemStore.market
+    ) -> SavedItem {
         SavedItem(
-            id: UUID(), batch: batch, loggedAt: Date(timeIntervalSince1970: 1_797_000_000 - daysAgo * 86400),
+            id: UUID(), batch: batch, haul: haul.id, loggedAt: Date(timeIntervalSince1970: 1_797_000_000 - daysAgo * 86400),
             position: position, mainPhoto: UUID(), smallPhoto: nil, extraPhotos: [], notes: "")
     }
 
@@ -121,8 +123,8 @@ struct CollectionTests {
 
     // MARK: Saving
 
-    private func batch(_ count: Int) throws -> BatchToSave {
-        BatchToSave(id: UUID(), items: try (0..<count).map { index in
+    private func batch(_ count: Int, into haul: ChosenHaul = .new(named: "Vinted")) throws -> BatchToSave {
+        BatchToSave(id: UUID(), haul: haul, items: try (0..<count).map { index in
             .init(
                 id: UUID(),
                 mainPhoto: .init(id: UUID(), file: try TestPhotos.file(width: 300, height: 400)),
@@ -198,13 +200,142 @@ struct CollectionTests {
         #expect(ids(collection) == [old.id])
     }
 
+    // MARK: Hauls
+
+    private func haul(_ name: String, day: Int) -> Haul {
+        Haul(id: UUID(), name: name, date: HaulDate(year: 2026, month: 12, day: day), itemCount: 1)
+    }
+
+    @Test func haulsComeWithTheItemsCounted() async {
+        store.items = [saved(daysAgo: 2), saved(daysAgo: 1)]
+        let collection = open()
+
+        await collection.load()
+
+        #expect(collection.hauls == [FakeItemStore.market.counting(2)])
+    }
+
+    @Test func keepsHaulsOnThePhone() async {
+        store.items = [saved(daysAgo: 1)]
+        await open().load()
+        store.isOffline = true
+
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.hauls == [FakeItemStore.market])
+    }
+
+    @Test func throwsAwayACopyFromBeforeHauls() async throws {
+        // As the version before hauls kept it: items without a haul, and no hauls file.
+        let old = #"[{"id":"\#(UUID())","batch":"\#(UUID())","loggedAt":800000000,"position":0,"#
+            + #""mainPhoto":"\#(UUID())","extraPhotos":[],"notes":""}]"#
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(old.utf8).write(to: folder.appending(path: "items.json"))
+        store.isOffline = true
+        let collection = open()
+
+        await collection.load()
+        #expect(collection.state == .failed)
+
+        let new = saved(daysAgo: 1)
+        store.items = [new]
+        store.isOffline = false
+        await collection.load()
+        #expect(ids(collection) == [new.id])
+    }
+
+    @Test func aSavedBatchsHaulComesFromAWS() async throws {
+        store.items = [saved(daysAgo: 1)]
+        let collection = open()
+        await collection.load()
+        let new = ChosenHaul.new(named: "Vinted")
+
+        try await collection.save(try batch(2, into: new)) { _, _ in }
+
+        #expect(Set(collection.hauls) == [FakeItemStore.market, new.haul.counting(2)])
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(Set(nextTime.hauls) == Set(collection.hauls))
+    }
+
+    @Test func aHaulCountsOneLessForADeletedItemAndGoesWithItsLast() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        store.items = [saved(daysAgo: 1), saved(daysAgo: 2, haul: vinted), saved(daysAgo: 3, haul: vinted)]
+        let collection = open()
+        await collection.load()
+        let inVinted = { collection.state.items.filter { $0.haul == vinted.id } }
+
+        try await collection.delete(inVinted()[0])
+        #expect(collection.hauls.first { $0.id == vinted.id }?.itemCount == 1)
+
+        try await collection.delete(inVinted()[0])
+        #expect(collection.hauls == [FakeItemStore.market])
+    }
+
+    @Test func aRemovedHaulGoesWhenSavingFindsIt() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        store.items = [saved(daysAgo: 1), saved(daysAgo: 2, haul: vinted)]
+        let collection = open()
+        await collection.load()
+        // Its last item is deleted on another phone.
+        store.items.removeAll { $0.haul == vinted.id }
+
+        await #expect(throws: ItemStorage.Refusal.haulRemoved) {
+            try await collection.save(try batch(1, into: .saved(vinted))) { _, _ in }
+        }
+        await collection.load()
+
+        #expect(collection.hauls == [FakeItemStore.market])
+    }
+
+    @Test func startsOnTheHaulOfTodaysLatestBatch() async {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        store.items = [saved(daysAgo: 0.01, haul: vinted), saved(daysAgo: 0)]
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.startingHaul == FakeItemStore.market)
+    }
+
+    @Test func startsOnNoHaulIfNothingWasSavedToday() async {
+        store.items = [saved(daysAgo: 1)]
+        let collection = open()
+        await collection.load()
+
+        #expect(collection.startingHaul == nil)
+    }
+
+    @Test func listsHaulsNewestDateFirstThenNewestBatch() async {
+        let older = haul("Vinted", day: 10)
+        let sameDayEarlier = haul("Savers", day: 13)
+        let sameDayLater = haul("Salvos", day: 13)
+        store.hauls = [older, sameDayEarlier, sameDayLater]
+        let newest = saved(daysAgo: 1, haul: sameDayLater)
+        store.items = [
+            saved(daysAgo: 0, haul: older), saved(daysAgo: 3, haul: sameDayLater), newest,
+            saved(daysAgo: 2, haul: sameDayEarlier),
+        ]
+        let collection = open()
+        await collection.load()
+
+        let recent = collection.recentHauls
+        #expect(recent.map(\.haul.name) == ["Salvos", "Savers", "Vinted"])
+        // Each shows its newest item.
+        #expect(recent[0].newest?.id == newest.id)
+    }
+
     // MARK: Photos and wiping
 
     /// An item on AWS with a link to its photo, as it comes in the list.
     private func withPhoto(link: String = "https://s3.example.com/one") -> SavedItem {
         let item = saved(daysAgo: 1)
         let linked = SavedItem(
-            id: item.id, batch: item.batch, loggedAt: item.loggedAt, position: 0,
+            id: item.id, batch: item.batch, haul: item.haul, loggedAt: item.loggedAt, position: 0,
             mainPhoto: item.mainPhoto, smallPhoto: URL(string: link)!, extraPhotos: [], notes: "")
         store.photos[linked.smallPhoto!] = Self.jpeg
         return linked
@@ -602,7 +733,7 @@ struct CollectionTests {
         store.photos = [:]
         let new = withPhoto(link: "https://s3.example.com/new")
         store.items = [SavedItem(
-            id: old.id, batch: old.batch, loggedAt: old.loggedAt, position: 0,
+            id: old.id, batch: old.batch, haul: old.haul, loggedAt: old.loggedAt, position: 0,
             mainPhoto: old.mainPhoto, smallPhoto: new.smallPhoto, extraPhotos: [], notes: "")]
 
         #expect(await collection.photo(of: item) != nil)
@@ -638,7 +769,7 @@ struct CollectionTests {
         store.photos = [:]
         store.items = [withPhoto(link: "https://s3.example.com/new")].map { new in
             SavedItem(
-                id: old.id, batch: old.batch, loggedAt: old.loggedAt, position: 0,
+                id: old.id, batch: old.batch, haul: old.haul, loggedAt: old.loggedAt, position: 0,
                 mainPhoto: old.mainPhoto, smallPhoto: new.smallPhoto, extraPhotos: [], notes: "")
         }
         clock.now += 56 * 60
@@ -662,6 +793,18 @@ struct CollectionTests {
     }
 }
 
+extension Haul {
+    fileprivate func counting(_ itemCount: Int) -> Haul {
+        Haul(id: id, name: name, date: date, itemCount: itemCount)
+    }
+}
+
+extension ItemCollection.State {
+    fileprivate var items: [Item] {
+        if case .loaded(let items) = self { items } else { [] }
+    }
+}
+
 /// What time it is, as tests set it.
 @MainActor
 private final class Clock {
@@ -672,7 +815,7 @@ extension SavedItem {
     /// The same item with other extra photos and notes, as when it's edited.
     fileprivate func with(extraPhotos: [UUID], notes: String) -> SavedItem {
         SavedItem(
-            id: id, batch: batch, loggedAt: loggedAt, position: position, mainPhoto: mainPhoto,
+            id: id, batch: batch, haul: haul, loggedAt: loggedAt, position: position, mainPhoto: mainPhoto,
             smallPhoto: smallPhoto, extraPhotos: extraPhotos, notes: notes)
     }
 }
@@ -680,6 +823,11 @@ extension SavedItem {
 /// Where items are kept on AWS.
 @MainActor
 private final class FakeItemStore {
+    /// The haul items are in unless a test says otherwise.
+    static let market = Haul(
+        id: UUID(), name: "Camberwell Sunday Market", date: HaulDate(year: 2026, month: 12, day: 13),
+        itemCount: 1)
+
     var isOffline = false
     var isSignedIn = true
     /// Fetches wait until `answerFetches()`, answering with the items as they were when asked.
@@ -695,10 +843,12 @@ private final class FakeItemStore {
     /// Takes as long as it can to answer.
     var isSlow = false
     var items: [SavedItem] = []
+    /// Each haul's name and date. Only those with items are listed, with how many.
+    var hauls: [Haul] = [market]
 
-    func fetch() async throws -> [SavedItem] {
+    func fetch() async throws -> CollectionOnAWS {
         fetchCount += 1
-        let answer = items
+        let answer = CollectionOnAWS(items: items, hauls: listedHauls)
         if isSlow { try await Task.sleep(for: .seconds(999)) }
         if holdsFetches { await withCheckedContinuation { heldFetches.append($0) } }
         beforeAnswering?()
@@ -708,6 +858,13 @@ private final class FakeItemStore {
     }
 
     var isFetching: Bool { !heldFetches.isEmpty }
+
+    private var listedHauls: [Haul] {
+        hauls.compactMap { haul in
+            let count = items.count { $0.haul == haul.id }
+            return count == 0 ? nil : Haul(id: haul.id, name: haul.name, date: haul.date, itemCount: count)
+        }
+    }
 
     func answerFetches() async {
         holdsFetches = false
@@ -769,17 +926,23 @@ private final class FakeItemStore {
     }
 
     /// Keeps the batch, as AWS would, logged an hour after the newest item.
-    func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws -> Date {
+    func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws -> BatchSaved {
         beforeAnswering?()
         beforeAnswering = nil
         if isOffline { throw URLError(.notConnectedToInternet) }
+        let haul = batch.haul.haul
+        if batch.haul.isNew {
+            hauls.append(haul)
+        } else if !listedHauls.contains(where: { $0.id == haul.id }) {
+            throw ItemStorage.Refusal.haulRemoved
+        }
         let loggedAt = (items.map(\.loggedAt).max() ?? .now).addingTimeInterval(3600)
         items += batch.items.enumerated().map { position, item in
             SavedItem(
-                id: item.id, batch: batch.id, loggedAt: loggedAt, position: position,
+                id: item.id, batch: batch.id, haul: haul.id, loggedAt: loggedAt, position: position,
                 mainPhoto: item.mainPhoto.id, smallPhoto: nil, extraPhotos: [], notes: item.notes)
         }
-        return loggedAt
+        return BatchSaved(loggedAt: loggedAt, haul: listedHauls.first { $0.id == haul.id }!)
     }
 }
 

@@ -23,8 +23,11 @@ final class FakeBackend {
     var dailyCap = 100
     var loggedToday = 0
 
-    /// Saved batches, by ID, each with its items in order.
+    /// Saved batches, by ID, each with its items in order. Each item has its haul's ID.
     private(set) var batches: [UUID: [[String: Any]]] = [:]
+    /// Each haul's name and date, by ID as the app sends it. A haul is only there while
+    /// it has items.
+    private var haulDetails: [String: [String: Any]] = [:]
     /// When each batch was first saved.
     private var logged: [UUID: Date] = [:]
     /// How many items come in each page of the collection.
@@ -84,7 +87,7 @@ final class FakeBackend {
             return respond(to: request, uploads(batch, items(in: request)))
         }
         if method == "PUT", let batch, path.count == 3 {
-            return respond(to: request, save(batch, items(in: request)))
+            return respond(to: request, save(batch, items(in: request), haul: haul(in: request)))
         }
         return respond(to: request, 404, ["message": "Not Found"])
     }
@@ -105,19 +108,34 @@ final class FakeBackend {
         return (200, ["uploads": links])
     }
 
-    private func save(_ batch: UUID, _ items: [[String: Any]]) -> (Int, [String: Any]) {
+    private func save(_ batch: UUID, _ items: [[String: Any]], haul chosen: [String: Any]?) -> (Int, [String: Any]) {
         let missing = missing(items)
         if !missing.isEmpty {
             return (409, ["error": "Some photos haven't arrived",
                           "missing": missing.map { ["photo": $0, "copy": $1] }])
         }
         if !fits(batch, items) { return (429, ["error": "Daily cap reached", "cap": dailyCap]) }
+        guard let chosen, let id = chosen["id"] as? String else {
+            return (400, ["error": "A batch needs a haul with an ID"])
+        }
+        // Saving again keeps the haul it was first saved in, while that's there.
+        let earlier = (batches[batch]?.first?["haul"] as? String).flatMap { haulCount($0) > 0 ? $0 : nil }
+        let haul = earlier ?? id
+        if earlier == nil, haulCount(id) == 0 {
+            guard let name = chosen["name"] as? String, let date = chosen["date"] as? String else {
+                return (409, ["error": "The haul was removed", "removedHaul": id])
+            }
+            haulDetails[id] = ["id": id, "name": name, "date": date]
+        }
         let isNew = batches[batch] == nil
         loggedToday += items.count - (batches[batch]?.count ?? 0)
-        batches[batch] = items
+        batches[batch] = items.map { $0.merging(["haul": haul]) { $1 } }
         if isNew { logged[batch] = now }
         let loggedAt = Self.javaScriptTime.string(from: logged[batch]!)
-        return (isNew ? 201 : 200, ["items": items.map { $0.merging(["loggedAt": loggedAt]) { $1 } }])
+        return (isNew ? 201 : 200, [
+            "items": batches[batch]!.map { $0.merging(["loggedAt": loggedAt]) { $1 } },
+            "haul": listedHaul(haul),
+        ])
     }
 
     private nonisolated(unsafe) static let javaScriptTime = {
@@ -135,8 +153,22 @@ final class FakeBackend {
         let start = marker?.value.flatMap(Int.init) ?? 0
         let page = Array(all.dropFirst(start).prefix(pageSize))
         var reply: [String: Any] = ["items": page]
-        if start + page.count < all.count { reply["next"] = String(start + page.count) }
+        if start + page.count < all.count {
+            reply["next"] = String(start + page.count)
+        } else {
+            // Every haul comes with the last page.
+            reply["hauls"] = haulDetails.keys.filter { haulCount($0) > 0 }.sorted().map(listedHaul)
+        }
         return (200, reply)
+    }
+
+    /// How many items a haul has.
+    private func haulCount(_ id: String) -> Int {
+        batches.values.joined().count { $0["haul"] as? String == id }
+    }
+
+    private func listedHaul(_ id: String) -> [String: Any] {
+        (haulDetails[id] ?? [:]).merging(["itemCount": haulCount(id)]) { $1 }
     }
 
     /// One item as the collection lists it.
@@ -144,7 +176,7 @@ final class FakeBackend {
         let item = batches[batch]![position]
         let main = item["mainPhoto"] as? String ?? ""
         return [
-            "id": item["id"] ?? "", "batch": batch.uuidString.lowercased(),
+            "id": item["id"] ?? "", "batch": batch.uuidString.lowercased(), "haul": item["haul"] ?? "",
             // As JavaScript writes it, such as "2026-12-13T10:00:00.000Z".
             "loggedAt": Self.javaScriptTime.string(from: logged[batch]!),
             "position": position, "extraPhotos": item["extraPhotos"] ?? [],
@@ -241,6 +273,11 @@ final class FakeBackend {
             return [(main, "full"), (main, "small")] + extras.map { ($0, "full") }
         }
         .filter { photo, copy in !s3.files.keys.contains(Self.key(photo, copy)) }
+    }
+
+    private func haul(in request: URLRequest) -> [String: Any]? {
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        return (body as? [String: Any])?["haul"] as? [String: Any]
     }
 
     private func items(in request: URLRequest) -> [[String: Any]] {

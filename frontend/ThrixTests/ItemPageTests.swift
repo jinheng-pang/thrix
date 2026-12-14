@@ -7,7 +7,7 @@ struct ItemPageTests {
     private let main = UUID(), back = UUID(), label = UUID()
 
     private func item(extraPhotos: [UUID] = []) -> Item {
-        Item(id: UUID(), batch: UUID(), mainPhoto: main, extraPhotos: extraPhotos, loggedAt: .now)
+        Item(id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: main, extraPhotos: extraPhotos, loggedAt: .now)
     }
 
     @Test func showsTheMainPhotoFirstThenExtraPhotosInOrder() {

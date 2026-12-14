@@ -484,6 +484,7 @@ struct NextStepTests {
         batch = Batch(loadPick: FakeLibrary().load, checkPhoto: check.check, saveItems: saving.save)
         for _ in 0..<3 { batch.addShot(.sample) }
         batch.checkPhotos()
+        batch.makeHaul(named: "Vinted", on: HaulDate(year: 2026, month: 12, day: 14))
     }
 
     private func passAll() async {

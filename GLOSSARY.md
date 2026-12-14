@@ -53,12 +53,20 @@ All the **items** in one **account**, newest first.
 _Avoid_: Home, album, closet, library
 
 **Phone copy**:
-The **collection** as last fetched, kept on the phone with a small copy of each **main photo**, so it shows straight away and offline. Wiped when the **account** signs out or its session runs out.
+The **collection** as last fetched, with its **hauls**, kept on the phone with a small copy of each **main photo**, so it shows straight away and offline. Wiped when the **account** signs out or its session runs out.
 _Avoid_: Cache, offline store, local database
 
 **Batch**:
-The **items** logged together in one go, each starting from one picked or taken photo.
-_Avoid_: Haul (a shopping trip, which comes later), upload, set
+The **items** logged together in one go, each starting from one picked or taken photo. One batch goes into one **haul**.
+_Avoid_: Haul (where they came from), upload, set
+
+**Haul**:
+The **items** got on one day from one place, or from somewhere with only a name, such as "Vinted". Every **item** is in one haul, and one haul can get several **batches**. A haul with no items left is removed.
+_Avoid_: Trip, shop, store, purchase
+
+**Haul date**:
+The day a **haul** was got, as a plain calendar day on the phone, with no time. Today unless they pick another day. Not the **date logged**.
+_Avoid_: Purchase date, created
 
 **Date logged**:
 When an **item**'s **batch** was first saved, the same for every item in it. It never changes, even when the item is edited.
