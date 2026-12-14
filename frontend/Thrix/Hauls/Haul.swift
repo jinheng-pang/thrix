@@ -87,6 +87,17 @@ extension Haul {
     func summary(today: HaulDate, soFar: Bool = false) -> String {
         "\(date.label(today: today)) · \(counted(itemCount, "item"))\(soFar ? " so far" : "")"
     }
+
+    /// Where its place is, such as "Camberwell". Nil for a haul with no place, or a place
+    /// with no area.
+    var area: String? {
+        place.flatMap { $0.area.allSatisfy(\.isWhitespace) ? nil : $0.area }
+    }
+
+    /// Such as "Camberwell · Sat 12 Dec · 3 items", or with no area if it has none.
+    func summaryWithArea(today: HaulDate) -> String {
+        [area, summary(today: today)].compactMap(\.self).joined(separator: " · ")
+    }
 }
 
 extension ChosenHaul {

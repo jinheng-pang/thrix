@@ -4,6 +4,9 @@ import CoreGraphics
 enum ZoomLevel: Int, CaseIterable {
     case one = 1, three = 3, five = 5
 
+    /// Where it's remembered.
+    static let savedKey = "collectionZoom"
+
     var columns: Int { rawValue }
 
     var closer: ZoomLevel? {

@@ -10,7 +10,7 @@ struct HaulHeader: Equatable {
 
     init(haul: Haul, today: HaulDate) {
         name = haul.name
-        area = haul.place.flatMap { $0.area.allSatisfy(\.isWhitespace) ? nil : $0.area }
+        area = haul.area
         detail = haul.summary(today: today)
     }
 }

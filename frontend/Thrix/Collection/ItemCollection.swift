@@ -516,11 +516,30 @@ struct RecentHaul: Identifiable, Equatable {
     /// order they were logged.
     var newest: Item? { firstItems.first }
 
-    /// What VoiceOver says for its card, such as "Vinted, Sat 12 Dec, 3 items".
-    func spokenLabel(today: HaulDate) -> String {
-        let prettifying = firstItems.contains(where: \.isPrettifying) ? ", prettifying" : ""
-        return "\(haul.name), \(haul.date.label(today: today)), \(counted(haul.itemCount, "item"))\(prettifying)"
+    /// The photos its card shows when zoomed in.
+    var mosaic: HaulMosaic {
+        HaulMosaic(items: firstItems, more: max(0, haul.itemCount - firstItems.count))
     }
+
+    /// What VoiceOver says for its card at this size, such as "Savers Brunswick, Brunswick,
+    /// Sat 12 Dec, 3 items", and "prettifying" if any photo the card shows is.
+    func spokenLabel(today: HaulDate, zoom: HaulZoom) -> String {
+        let shown = zoom == .mosaic ? firstItems : Array(firstItems.prefix(1))
+        let parts = [
+            haul.name, haul.area, haul.date.label(today: today), counted(haul.itemCount, "item"),
+            shown.contains(where: \.isPrettifying) ? "prettifying" : nil,
+        ]
+        return parts.compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// A haul's photos on its card in the Hauls view, zoomed in: 1 fills it, 2 sit side by side,
+/// and 3 show one big photo on the left with two stacked beside it.
+struct HaulMosaic: Equatable {
+    /// Its first items, in the collection's order.
+    let items: [Item]
+    /// How many of its items aren't shown, as "+N" over the third photo. 0 for none.
+    let more: Int
 }
 
 /// One of the account's places, with how many hauls are from it.

@@ -59,7 +59,7 @@ private struct FullCollection: View {
     let onOpen: (Item) -> Void
     let onOpenHaul: (Haul) -> Void
 
-    @AppStorage("collectionZoom") private var level = ZoomLevel.three
+    @AppStorage(ZoomLevel.savedKey) private var level = ZoomLevel.three
     @State private var position = PhotoGridPosition()
     @State private var headerHeight: CGFloat = 0
     @State private var monthHeight: CGFloat = 0

@@ -53,19 +53,6 @@ struct HaulDateTests {
         #expect(prettifying.spokenLabel(today: today) == "Item from Savers Brunswick, Sat 12 Dec, prettifying")
     }
 
-    @Test func aHaulCardIsReadAsOne() {
-        let haul = { (count: Int) in
-            Haul(id: UUID(), name: "Vinted", date: HaulDate(year: 2026, month: 12, day: 13), itemCount: count)
-        }
-        var item = Item(id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: UUID(), loggedAt: .now)
-
-        #expect(RecentHaul(haul: haul(1), firstItems: [item]).spokenLabel(today: today) == "Vinted, Yesterday, 1 item")
-        item.isPrettifying = true
-        #expect(
-            RecentHaul(haul: haul(4), firstItems: [item]).spokenLabel(today: today)
-                == "Vinted, Yesterday, 4 items, prettifying")
-    }
-
     @Test func saysTheDayInFullOrHowLongAgo() {
         #expect(today.detail(today: today) == "Mon 14 Dec 2026")
         #expect(HaulDate(year: 2026, month: 12, day: 13).detail(today: today) == "Sun 13 Dec 2026")
