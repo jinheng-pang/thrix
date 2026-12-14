@@ -22,7 +22,15 @@ export interface NewItem {
 }
 
 /** The app checks these too. */
-const LIMITS = { items: 10, extraPhotos: 5, notes: 1000, haulName: 60 };
+const LIMITS = {
+  items: 10,
+  extraPhotos: 5,
+  notes: 1000,
+  haulName: 60,
+  placeName: 100,
+  area: 100,
+  appleId: 200,
+};
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -54,23 +62,44 @@ export function readBatch(batch: string, body: string | undefined): NewItem[] | 
   return items.map(({ id, mainPhoto, extraPhotos, notes }) => ({ id, mainPhoto, extraPhotos, notes }));
 }
 
-/** A haul as it's saved: a name and the day it was, with how many items it has. */
-export interface Haul {
+/**
+ * A haul as it's saved: where it was and the day it was, with how many items it has. It has
+ * a place, or a name of its own if it has none, never both.
+ */
+export type Haul = {
   id: string;
-  name: string;
   /** A plain calendar day as the phone saw it, such as "2026-12-14". */
   date: string;
   itemCount: number;
+} & ({ name: string; place?: never } | { place: string; name?: never });
+
+/** A shop or market that hauls are from, found on Apple Maps or dropped as a pin. */
+export interface Place {
+  /** Made on the phone. */
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  /** Such as "Camberwell". Can be empty. */
+  area: string;
+  source: "apple" | "pin";
+  /** Apple's ID for it, if the phone had one. */
+  appleId?: string;
+  /** How many hauls are from it. A place with none left is removed. */
+  haulCount: number;
 }
 
+/** A place as the app sends it, in full, with a new haul. */
+export type NewPlace = Omit<Place, "haulCount">;
+
 /** A haul the app made, sent with the first batch that goes into it. */
-export type NewHaul = Omit<Haul, "itemCount">;
+export type NewHaul = { id: string; date: string } & ({ name: string } | { place: NewPlace });
 
 /** The haul a batch goes into, as the app sends it: one already saved, or a new one. */
 export type HaulChoice = { id: string } | NewHaul;
 
 export function isNewHaul(haul: HaulChoice): haul is NewHaul {
-  return "name" in haul;
+  return "date" in haul;
 }
 
 /**
@@ -87,19 +116,62 @@ export function readHaul(body: string | undefined, now = new Date()): HaulChoice
   if (typeof haul !== "object" || haul === null || !isId(haul.id)) {
     return { problem: "A batch needs a haul with an ID" };
   }
-  if (haul.name === undefined && haul.date === undefined) return { id: haul.id };
+  if (haul.name === undefined && haul.place === undefined && haul.date === undefined) return { id: haul.id };
 
-  if (typeof haul.name !== "string") return { problem: "A new haul needs a name" };
+  if (!isDay(haul.date)) return { problem: "A new haul needs a date, such as 2026-12-14" };
+  const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (haul.date > tomorrow) return { problem: "A haul's date can't be in the future" };
+
+  if (haul.place !== undefined) {
+    if (haul.name !== undefined) return { problem: "A new haul has a name or a place, not both" };
+    const place = readPlace(haul.place);
+    if ("problem" in place) return place;
+    return { id: haul.id, place, date: haul.date };
+  }
+  if (typeof haul.name !== "string") return { problem: "A new haul needs a name or a place" };
   const name = haul.name.trim();
   if (name === "") return { problem: "A haul's name can't be blank" };
   if (characters(name) > LIMITS.haulName) {
     return { problem: `A haul's name can't be over ${LIMITS.haulName} characters` };
   }
-  if (/[\n\r\u2028\u2029]/.test(name)) return { problem: "A haul's name must be one line" };
-  if (!isDay(haul.date)) return { problem: "A new haul needs a date, such as 2026-12-14" };
-  const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  if (haul.date > tomorrow) return { problem: "A haul's date can't be in the future" };
+  if (isMultiline(name)) return { problem: "A haul's name must be one line" };
   return { id: haul.id, name, date: haul.date };
+}
+
+/** A new haul's place, or what's wrong with it. Its name and area are trimmed. */
+function readPlace(place: any): NewPlace | { problem: string } {
+  if (typeof place !== "object" || place === null || !isId(place.id)) {
+    return { problem: "A place needs an ID" };
+  }
+  const { latitude, longitude, source, appleId } = place;
+  if (typeof place.name !== "string") return { problem: "A place needs a name" };
+  const name = place.name.trim();
+  if (name === "") return { problem: "A place's name can't be blank" };
+  if (characters(name) > LIMITS.placeName) {
+    return { problem: `A place's name can't be over ${LIMITS.placeName} characters` };
+  }
+  if (isMultiline(name)) return { problem: "A place's name must be one line" };
+  if (!isBetween(latitude, 90) || !isBetween(longitude, 180)) {
+    return { problem: "A place needs a latitude from -90 to 90 and a longitude from -180 to 180" };
+  }
+  if (typeof place.area !== "string") return { problem: "A place needs an area, which can be empty" };
+  const area = place.area.trim();
+  if (characters(area) > LIMITS.area || isMultiline(area)) {
+    return { problem: `A place's area must be one line of up to ${LIMITS.area} characters` };
+  }
+  if (source !== "apple" && source !== "pin") return { problem: "A place is from Apple Maps or a pin" };
+  if (appleId !== undefined) {
+    if (source !== "apple") return { problem: "Only a place from Apple Maps has an Apple ID" };
+    if (typeof appleId !== "string" || appleId === "" || appleId.length > LIMITS.appleId) {
+      return { problem: "A place's Apple ID must be text" };
+    }
+  }
+  return { id: place.id, name, latitude, longitude, area, source, ...(appleId !== undefined && { appleId }) };
+}
+
+/** Whether it's a number from -`limit` to `limit`. */
+function isBetween(value: unknown, limit: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit;
 }
 
 /** Whether it's a real calendar day written as "2026-12-14". */
@@ -116,7 +188,10 @@ export type Edit = Pick<NewItem, "extraPhotos" | "notes">;
  * An edit of `item`, from a request, or what's wrong with it. It has the same limits as
  * an item in a batch, and can't use the item's main photo as an extra one.
  */
-export function readEdit(body: string | undefined, item: Pick<NewItem, "mainPhoto">): Edit | { problem: string } {
+export function readEdit(
+  body: string | undefined,
+  item: Pick<NewItem, "mainPhoto">,
+): Edit | { problem: string } {
   let edit: any;
   try {
     edit = JSON.parse(body ?? "");
@@ -161,6 +236,10 @@ export function isId(id: unknown): id is string {
 /** Counted the way the app counts them, so an emoji such as 👍🏽 is one. */
 function characters(text: string): number {
   return [...new Intl.Segmenter().segment(text)].length;
+}
+
+function isMultiline(text: string): boolean {
+  return /[\n\r\u2028\u2029]/.test(text);
 }
 
 function hasRepeats(values: string[]): boolean {

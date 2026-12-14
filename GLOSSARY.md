@@ -64,6 +64,10 @@ _Avoid_: Haul (where they came from), upload, set
 The **items** got on one day from one place, or from somewhere with only a name, such as "Vinted". Every **item** is in one haul, and one haul can get several **batches**. A haul with no items left is removed.
 _Avoid_: Trip, shop, store, purchase
 
+**Place**:
+A shop or market that **hauls** are from, picked from Apple Maps or dropped as a pin, with a name, a spot on the map and an area such as "Camberwell". Picking the same Apple Maps shop again reuses it. A haul at a place takes its name. A place no haul uses is removed.
+_Avoid_: Shop, store, location, venue
+
 **Haul date**:
 The day a **haul** was got, as a plain calendar day on the phone, with no time. Today unless they pick another day. Not the **date logged**.
 _Avoid_: Purchase date, created
