@@ -13,6 +13,7 @@ export function listHandler(items: Items, photos: ItemPhotos) {
     return json(200, {
       next: page.next,
       items: await Promise.all(page.items.map((item) => listed(account, item, photos))),
+      hauls: page.hauls,
     });
   };
 }

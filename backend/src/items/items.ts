@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { type DynamoDBDocumentClient, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { type Writes, writeTogether } from "../transactions";
-import { type Edit, isId, type NewItem } from "./batch";
+import { type Edit, type Haul, type HaulChoice, isId, type NewItem } from "./batch";
 
 const PAGE_SIZE = 100;
 
 /** A saved item. */
 export interface Item extends NewItem {
   batch: string;
+  haul: string;
   /** When its batch was first saved, in UTC. */
   loggedAt: string;
   /** Where it was in its batch, from 0. */
@@ -18,6 +19,8 @@ export interface Item extends NewItem {
 export interface SavedBatch {
   items: Pick<NewItem, "id" | "mainPhoto" | "extraPhotos">[];
   loggedAt: string;
+  /** The haul it went into. Saving it again keeps that one. */
+  haul: string;
   /** Items deleted since, which saving the batch again mustn't bring back. */
   deleted?: string[];
   /** Changes at every write, so two writes to one batch can't both replace the same one. */
@@ -37,12 +40,14 @@ export type Refusal =
   /** An item's ID belongs to another batch. */
   | "taken"
   /** It would go over the daily cap. */
-  | "cap";
+  | "cap"
+  /** The haul it was sent with isn't there: removed, or never made. */
+  | "removed";
 
 /**
  * Every account's items, kept in one DynamoDB table. Each account's rows share its
- * partition, and their sort keys say what they are: "item#…", "batch#…", or "day#…"
- * for how many items it has logged that UTC day.
+ * partition, and their sort keys say what they are: "item#…", "batch#…", "haul#…", or
+ * "day#…" for how many items it has logged that UTC day.
  */
 export class Items {
   constructor(
@@ -73,25 +78,35 @@ export class Items {
     account: string,
     batch: string,
     items: NewItem[],
+    chosen: HaulChoice,
     before: SavedBatch | undefined,
     cap: number,
-  ): Promise<{ saved: Item[] } | { refused: Refusal }> {
+  ): Promise<{ saved: Item[]; haul?: Haul } | { refused: Refusal }> {
     // Items deleted since an earlier try stay deleted.
     items = notDeleted(items, before);
     const loggedAt = before?.loggedAt ?? new Date().toISOString();
-    const saved = items.map((item, position) => ({ ...item, batch, loggedAt, position }));
-    const record: SavedBatch = {
-      items: items.map(({ id, mainPhoto, extraPhotos }) => ({ id, mainPhoto, extraPhotos })),
-      loggedAt,
-      ...(before?.deleted && { deleted: before.deleted }),
-      version: randomUUID(),
-    };
-    const kept = new Set(items.map(({ id }) => id));
-    const removed = (before?.items ?? []).filter(({ id }) => !kept.has(id));
-
     // Only what it adds counts, so trying again doesn't count twice.
     const added = addedBy(items.length, before);
     if (added > cap) return { refused: "cap" };
+
+    // Trying again keeps the haul it was first saved with. If that's gone, so are all
+    // of the batch's items, and it starts again in the one it's sent with.
+    const kept = before && (await this.haul(account, before.haul));
+    const existing = kept ?? (await this.haul(account, chosen.id));
+    if (!existing && !("name" in chosen)) return { refused: "removed" };
+    const haul: Haul = existing
+      ? { ...existing, itemCount: existing.itemCount + added }
+      : { ...(chosen as Omit<Haul, "itemCount">), itemCount: added };
+    const saved = items.map((item, position) => ({ ...item, batch, haul: haul.id, loggedAt, position }));
+    const record: SavedBatch = {
+      items: items.map(({ id, mainPhoto, extraPhotos }) => ({ id, mainPhoto, extraPhotos })),
+      loggedAt,
+      haul: haul.id,
+      ...(before?.deleted && { deleted: before.deleted }),
+      version: randomUUID(),
+    };
+    const stays = new Set(items.map(({ id }) => id));
+    const removed = (before?.items ?? []).filter(({ id }) => !stays.has(id));
     // The batch is written first and the day's count second, so refusals can say which.
     const writes: Writes = [
       {
@@ -121,6 +136,7 @@ export class Items {
             : { ExpressionAttributeValues: { ":added": added } }),
         },
       },
+      this.countWrite(account, haul, existing),
       ...saved.map((item) => ({
         Put: {
           TableName: this.table,
@@ -135,11 +151,47 @@ export class Items {
       })),
     ];
     const refused = await writeTogether(this.db, writes);
-    const [batchChanged, overCap, ...itemsTaken] = refused;
-    if (batchChanged) return { refused: "changed" };
+    const [batchChanged, overCap, haulChanged, ...itemsTaken] = refused;
+    if (batchChanged || haulChanged) return { refused: "changed" };
     if (itemsTaken.some(Boolean)) return { refused: "taken" };
     if (overCap) return { refused: "cap" };
-    return { saved };
+    return { saved, ...(haul.itemCount > 0 && { haul }) };
+  }
+
+  /** One of the account's hauls, if it has it. */
+  private async haul(account: string, id: string): Promise<Haul | undefined> {
+    const { Item } = await this.db.send(
+      new GetCommand({ TableName: this.table, Key: { account, sk: `haul#${id}` }, ConsistentRead: true }),
+    );
+    return Item && toHaul(Item);
+  }
+
+  /**
+   * The write that leaves a haul as `after`, as long as it's still as `before` was read.
+   * A haul with no items left is removed, and one that wasn't there is made.
+   */
+  private countWrite(account: string, after: Haul, before: Haul | undefined): Writes[number] {
+    const Key = { account, sk: `haul#${after.id}` };
+    const notThere = { ConditionExpression: "attribute_not_exists(sk)" };
+    const unchanged = {
+      ConditionExpression: "itemCount = :before",
+      ExpressionAttributeValues: { ":before": before?.itemCount },
+    };
+    if (!before) {
+      return after.itemCount > 0
+        ? { Put: { TableName: this.table, Item: { ...Key, ...after }, ...notThere } }
+        : { ConditionCheck: { TableName: this.table, Key, ...notThere } };
+    }
+    if (after.itemCount <= 0) return { Delete: { TableName: this.table, Key, ...unchanged } };
+    return {
+      Update: {
+        TableName: this.table,
+        Key,
+        UpdateExpression: "SET itemCount = :after",
+        ...unchanged,
+        ExpressionAttributeValues: { ...unchanged.ExpressionAttributeValues, ":after": after.itemCount },
+      },
+    };
   }
 
   /**
@@ -167,14 +219,22 @@ export class Items {
       const read = await this.withBatch(account, id);
       if (!read) return undefined;
       const { item, batch } = read;
-      const deleted = await this.rewrite(account, item, batch, {
-        item: undefined,
-        batch: batch && {
-          ...batch,
-          items: batch.items.filter((kept) => kept.id !== item.id),
-          deleted: [...(batch.deleted ?? []), item.id],
+      // Its haul counts one less, and goes with its last item.
+      const haul = await this.haul(account, item.haul);
+      const deleted = await this.rewrite(
+        account,
+        item,
+        batch,
+        {
+          item: undefined,
+          batch: batch && {
+            ...batch,
+            items: batch.items.filter((kept) => kept.id !== item.id),
+            deleted: [...(batch.deleted ?? []), item.id],
+          },
         },
-      });
+        haul ? [this.countWrite(account, { ...haul, itemCount: haul.itemCount - 1 }, haul)] : [],
+      );
       if (deleted) return item;
       // The item or its batch changed in the meantime, so look again.
       if (tries === 10) throw new Error("The item kept changing while it was deleted");
@@ -221,13 +281,14 @@ export class Items {
   /**
    * Replaces an item and its batch's record together, as `after` has them, unless the item
    * has gone or the record has changed since `before`. No item after means it's deleted.
-   * Says whether it did.
+   * Any `more` writes are made with them, all or none. Says whether it did.
    */
   private async rewrite(
     account: string,
     item: Item,
     before: SavedBatch | undefined,
     after: { item: Item | undefined; batch: SavedBatch | undefined },
+    more: Writes = [],
   ): Promise<boolean> {
     const key = { account, sk: `item#${item.id}` };
     const stillThere = {
@@ -251,7 +312,7 @@ export class Items {
         },
       });
     }
-    const refused = await writeTogether(this.db, writes);
+    const refused = await writeTogether(this.db, [...writes, ...more]);
     return !refused.some(Boolean);
   }
 
@@ -259,7 +320,10 @@ export class Items {
    * One page of an account's items, in no particular order, and a marker for the next
    * page if there may be more. Says nothing if `after` isn't a marker it gave.
    */
-  async page(account: string, after?: string): Promise<{ items: Item[]; next?: string } | undefined> {
+  async page(
+    account: string,
+    after?: string,
+  ): Promise<{ items: Item[]; next?: string; hauls?: Haul[] } | undefined> {
     const start = after === undefined ? undefined : Buffer.from(after, "base64url").toString();
     if (start !== undefined && !/^item#[0-9a-f-]{36}$/i.test(start)) return undefined;
 
@@ -272,16 +336,38 @@ export class Items {
         Limit: PAGE_SIZE,
       }),
     );
-    return {
-      items: (Items ?? []).map(toItem),
-      next: LastEvaluatedKey && Buffer.from(LastEvaluatedKey.sk).toString("base64url"),
-    };
+    const next = LastEvaluatedKey && Buffer.from(LastEvaluatedKey.sk).toString("base64url");
+    // Every haul comes with the last page.
+    return { items: (Items ?? []).map(toItem), next, ...(!next && { hauls: await this.hauls(account) }) };
+  }
+
+  /** All of the account's hauls. */
+  private async hauls(account: string): Promise<Haul[]> {
+    const hauls: Haul[] = [];
+    let start: Record<string, unknown> | undefined;
+    do {
+      const { Items, LastEvaluatedKey } = await this.db.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: "account = :account AND begins_with(sk, :haul)",
+          ExpressionAttributeValues: { ":account": account, ":haul": "haul#" },
+          ExclusiveStartKey: start,
+        }),
+      );
+      hauls.push(...(Items ?? []).map(toHaul));
+      start = LastEvaluatedKey;
+    } while (start);
+    return hauls;
   }
 }
 
 /** An item's row, without the table's keys. */
 function toItem({ account, sk, ...item }: Record<string, unknown>): Item {
   return item as unknown as Item;
+}
+
+function toHaul({ id, name, date, itemCount }: Record<string, unknown>): Haul {
+  return { id, name, date, itemCount } as Haul;
 }
 
 /** How many more items saving `count` in place of `before` makes. */
