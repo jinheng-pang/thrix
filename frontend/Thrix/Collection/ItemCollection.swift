@@ -524,7 +524,7 @@ struct RecentHaul: Identifiable, Equatable {
     /// What VoiceOver says for its card at this size, such as "Savers Brunswick, Brunswick,
     /// Sat 12 Dec, 3 items", and "prettifying" if any photo the card shows is.
     func spokenLabel(today: HaulDate, zoom: HaulZoom) -> String {
-        let shown = zoom == .mosaic ? firstItems : Array(firstItems.prefix(1))
+        let shown = zoom.shownItems(of: self)
         let parts = [
             haul.name, haul.area, haul.date.label(today: today), counted(haul.itemCount, "item"),
             shown.contains(where: \.isPrettifying) ? "prettifying" : nil,

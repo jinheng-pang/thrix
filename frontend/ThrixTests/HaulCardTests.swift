@@ -73,6 +73,8 @@ struct HaulCardTests {
 
         let reopened = AppStorage(wrappedValue: HaulZoom.mosaic, HaulZoom.savedKey, store: settings)
         #expect(reopened.wrappedValue == .list)
+        let reopenedItems = AppStorage(wrappedValue: ZoomLevel.three, ZoomLevel.savedKey, store: settings)
+        #expect(reopenedItems.wrappedValue == .five)
     }
 
     @Test func eachHaulIsReadAsOneAtEverySize() {

@@ -25,6 +25,12 @@ enum HaulZoom: Int, CaseIterable {
         return self
     }
 
+    /// The items whose photos a haul's card shows at this size: the mosaic shows its first
+    /// three, and the others its first alone.
+    func shownItems(of row: RecentHaul) -> [Item] {
+        self == .mosaic ? row.firstItems : Array(row.firstItems.prefix(1))
+    }
+
     /// Showing more hauls.
     private var further: HaulZoom? { HaulZoom(rawValue: rawValue + 1) }
     /// Showing fewer, bigger hauls.

@@ -28,7 +28,7 @@ struct HaulMosaicCard: View {
             }
             .padding(8)
             .card()
-            .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+            .haulShadow()
             .contentShape(.rect(cornerRadius: 28))
         }
         .buttonStyle(.plain)
@@ -64,18 +64,15 @@ private struct HaulMosaicPhotos: View {
     }
 
     private func tile(_ item: Item, more: Int = 0) -> some View {
-        ItemPhoto(item: item, photo: photo)
+        HaulPhoto(item: item, photo: photo, cornerRadius: 20, badgeSize: 24, badgeInset: 8)
             .overlay {
                 if more > 0 {
                     Color.ink.opacity(0.45)
+                        .clipShape(.rect(cornerRadius: 20))
                     Text("+\(more)")
                         .font(.manrope(20, .bold))
                         .foregroundStyle(.white)
                 }
-            }
-            .clipShape(.rect(cornerRadius: 20))
-            .overlay(alignment: .topTrailing) {
-                if item.isPrettifying { PrettifyBadge(size: 24).padding(8) }
             }
     }
 }
@@ -92,12 +89,10 @@ struct HaulPairCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear
                     .aspectRatio(PhotoGridGeometry.photoShape, contentMode: .fit)
-                    .overlay { ItemPhoto(item: row.newest, photo: photo) }
-                    .clipShape(.rect(cornerRadius: 18))
-                    .overlay(alignment: .bottomLeading) { count.padding(8) }
-                    .overlay(alignment: .topTrailing) {
-                        if row.newest?.isPrettifying == true { PrettifyBadge(size: 24).padding(8) }
+                    .overlay {
+                        HaulPhoto(item: row.newest, photo: photo, cornerRadius: 18, badgeSize: 24, badgeInset: 8)
                     }
+                    .overlay(alignment: .bottomLeading) { count.padding(8) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.haul.name)
                         .font(.manrope(14, .bold))
@@ -115,7 +110,7 @@ struct HaulPairCard: View {
             .padding(6)
             .background(.white, in: .rect(cornerRadius: 24))
             .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.black.opacity(0.05)))
-            .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+            .haulShadow()
             .contentShape(.rect(cornerRadius: 24))
         }
         .buttonStyle(.plain)
@@ -132,25 +127,26 @@ struct HaulPairCard: View {
     }
 }
 
-/// One month's hauls in the compact list, in one white block.
-struct HaulListBlock<Row: View>: View {
-    let rows: [RecentHaul]
-    @ViewBuilder let row: (RecentHaul) -> Row
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, haul in
-                row(haul)
-                    .overlay(alignment: .top) {
-                        if index > 0 { Color.hairline.frame(height: 1) }
-                    }
-            }
+extension View {
+    /// A row's part of its month's white block in the compact list: the block's top and
+    /// bottom are the first and last rows of the month, with a thin line between rows.
+    func inMonthBlock(isFirst: Bool, isLast: Bool) -> some View {
+        let corner: CGFloat = 24
+        return overlay(alignment: .top) {
+            if !isFirst { Color.hairline.frame(height: 1) }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .background(.white, in: .rect(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.black.opacity(0.05)))
-        .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+        .padding(.top, isFirst ? 4 : 0)
+        .padding(.bottom, isLast ? 4 : 0)
+        .background {
+            UnevenRoundedRectangle(
+                topLeadingRadius: isFirst ? corner : 0, bottomLeadingRadius: isLast ? corner : 0,
+                bottomTrailingRadius: isLast ? corner : 0, topTrailingRadius: isFirst ? corner : 0
+            )
+            .fill(.white)
+            .haulShadow()
+        }
+        .padding(.bottom, isLast ? 14 : 0)
     }
 }
 
@@ -164,12 +160,8 @@ struct HaulListRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 12) {
-                ItemPhoto(item: row.newest, photo: photo)
+                HaulPhoto(item: row.newest, photo: photo, cornerRadius: 14, badgeSize: 18, badgeInset: 4)
                     .frame(width: 52, height: 52)
-                    .clipShape(.rect(cornerRadius: 14))
-                    .overlay(alignment: .topTrailing) {
-                        if row.newest?.isPrettifying == true { PrettifyBadge(size: 18).padding(4) }
-                    }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.haul.name)
                         .font(.manrope(15, .bold))
@@ -206,6 +198,25 @@ private struct HaulDetail: View {
     }
 }
 
+/// An item's main photo on a haul card, blank until it's on the phone, with a spinner while
+/// it's being prettified.
+private struct HaulPhoto: View {
+    let item: Item?
+    let photo: (Item) async -> UIImage?
+    let cornerRadius: CGFloat
+    let badgeSize: CGFloat
+    let badgeInset: CGFloat
+
+    var body: some View {
+        ItemPhoto(item: item, photo: photo)
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .overlay(alignment: .topTrailing) {
+                if item?.isPrettifying == true { PrettifyBadge(size: badgeSize).padding(badgeInset) }
+            }
+    }
+}
+
+/// Shows that tapping opens the haul.
 private struct HaulChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
@@ -215,6 +226,11 @@ private struct HaulChevron: View {
 }
 
 extension View {
+    /// The soft shadow under the Hauls view's cards.
+    fileprivate func haulShadow() -> some View {
+        shadow(color: .black.opacity(0.06), radius: 5, y: 2)
+    }
+
     /// Reads a haul as one button, at every size.
     fileprivate func haulAccessibility(_ label: String) -> some View {
         accessibilityElement(children: .ignore)
