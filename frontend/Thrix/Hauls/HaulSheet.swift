@@ -67,7 +67,7 @@ struct HaulSheet: View {
     }
 
     private var list: some View {
-        let rows = (newHaul.map { [RecentHaul(haul: $0, newest: nil)] } ?? [])
+        let rows = (newHaul.map { [RecentHaul(haul: $0, thumbnails: [])] } ?? [])
             + hauls.filter { $0.id != newHaul?.id }
         return VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in

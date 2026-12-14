@@ -15,18 +15,35 @@ struct Item: Identifiable, Hashable {
     /// Where it was in its batch, from 0.
     var position = 0
     var isPrettifying = false
+    /// Its haul's name and date. Nil if the phone doesn't have its haul.
+    var haulName: String?
+    var haulDate: HaulDate?
 }
 
 extension Item {
-    init(_ saved: SavedItem) {
+    init(_ saved: SavedItem, in haul: Haul? = nil) {
         self.init(
             id: saved.id, batch: saved.batch, haul: saved.haul, mainPhoto: saved.mainPhoto,
             extraPhotos: saved.extraPhotos, notes: saved.notes, loggedAt: saved.loggedAt,
-            position: saved.position)
+            position: saved.position, haulName: haul?.name, haulDate: haul?.date)
+    }
+
+    /// The day the collection sorts and groups it by: its haul date, or the day it was
+    /// logged if the phone doesn't have its haul.
+    var day: HaulDate { haulDate ?? HaulDate(loggedAt) }
+
+    /// What VoiceOver says for its tile, such as "Item from Savers Brunswick, Sat 12 Dec".
+    func spokenLabel(today: HaulDate) -> String {
+        let said = if let haulName, let haulDate {
+            "Item from \(haulName), \(haulDate.label(today: today))"
+        } else {
+            "Item logged \(loggedAt.formatted(date: .long, time: .omitted))"
+        }
+        return said + (isPrettifying ? ", prettifying" : "")
     }
 }
 
-/// All the items in one account, newest first. The phone keeps a copy, so it shows straight
+/// All the items in one account, newest haul date first. The phone keeps a copy, so it shows straight
 /// away and can be browsed offline.
 @MainActor @Observable
 final class ItemCollection {
@@ -136,7 +153,7 @@ final class ItemCollection {
         }
     }
 
-    /// Saves a batch and puts its items first. If that fails, none are saved.
+    /// Saves a batch and puts its items in their haul date's place. If that fails, none are saved.
     func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws {
         let result: BatchSaved
         do {
@@ -170,12 +187,24 @@ final class ItemCollection {
     /// Every haul, newest haul date first. Of two on the same day, the one that got the
     /// latest batch comes first.
     var recentHauls: [RecentHaul] {
-        var newest: [UUID: Item] = [:]
-        for item in items where newest[item.haul] == nil { newest[item.haul] = item }
-        return hauls.map { RecentHaul(haul: $0, newest: newest[$0.id]) }.sorted {
+        var first: [UUID: [Item]] = [:]
+        for item in items where first[item.haul, default: []].count < RecentHaul.thumbnailCount {
+            first[item.haul, default: []].append(item)
+        }
+        return hauls.map { RecentHaul(haul: $0, thumbnails: first[$0.id] ?? []) }.sorted {
             ($0.haul.date, $0.newest?.loggedAt ?? .distantPast)
                 > ($1.haul.date, $1.newest?.loggedAt ?? .distantPast)
         }
+    }
+
+    /// The day it is where the phone is, which haul dates are shown against.
+    var today: HaulDate { HaulDate(now()) }
+
+    /// Such as "64 items · 18 hauls". Nil until there's a collection to show.
+    var counts: String? {
+        guard isLoaded else { return nil }
+        let items = items.count == 1 ? "1 item" : "\(items.count) items"
+        return "\(items) · \(hauls.count == 1 ? "1 haul" : "\(hauls.count) hauls")"
     }
 
     /// Whether there's a collection to show, from the phone's copy or AWS.
@@ -186,11 +215,13 @@ final class ItemCollection {
     /// The haul a new batch starts in: the one that got the latest batch, if that was
     /// saved today, as the phone sees it.
     var startingHaul: Haul? {
-        guard let latest = items.first, HaulDate(latest.loggedAt) == HaulDate(now()) else { return nil }
+        guard let latest = items.max(by: { $0.loggedAt < $1.loggedAt }),
+            HaulDate(latest.loggedAt) == HaulDate(now())
+        else { return nil }
         return hauls.first { $0.id == latest.haul }
     }
 
-    /// What's shown, newest first.
+    /// What's shown: newest haul date first, then newest logged, then in the order picked.
     private var items: [Item] {
         if case .loaded(let items) = state { items } else { [] }
     }
@@ -389,10 +420,11 @@ final class ItemCollection {
     private func show(_ items: [SavedItem], knowing known: [Haul]) {
         saved = items
         hauls = Self.hauls(of: items, knowing: known + hauls)
-        let newestFirst = items.sorted {
-            ($0.loggedAt, $1.position) > ($1.loggedAt, $0.position)
-        }
-        state = .loaded(newestFirst.map(Item.init))
+        let byID = Dictionary(uniqueKeysWithValues: hauls.map { ($0.id, $0) })
+        let shown = items.map { Item($0, in: byID[$0.haul]) }
+        state = .loaded(shown.sorted {
+            ($0.day, $0.loggedAt, $1.position) > ($1.day, $1.loggedAt, $0.position)
+        })
     }
 
     /// The hauls these items are in, as the first of `known` to have each. Each counts the
@@ -442,12 +474,26 @@ final class ItemCollection {
     }
 }
 
-/// A haul as the haul sheet lists it, with its newest item, whose photo stands for it.
+/// A haul as the haul sheet and the Hauls view list it, with the photos that stand for it.
 struct RecentHaul: Identifiable, Equatable {
     let haul: Haul
-    let newest: Item?
+    /// Its first items in the collection's order, up to `thumbnailCount`.
+    let thumbnails: [Item]
+
+    static let thumbnailCount = 3
 
     var id: UUID { haul.id }
+
+    /// The item it got last: all its items have the same haul date, so they're in the
+    /// order they were logged.
+    var newest: Item? { thumbnails.first }
+
+    /// What VoiceOver says for its card, such as "Vinted, Sat 12 Dec, 3 items".
+    func spokenLabel(today: HaulDate) -> String {
+        let items = haul.itemCount == 1 ? "1 item" : "\(haul.itemCount) items"
+        let prettifying = thumbnails.contains(where: \.isPrettifying) ? ", prettifying" : ""
+        return "\(haul.name), \(haul.date.label(today: today)), \(items)\(prettifying)"
+    }
 }
 
 /// Saves a batch, telling `progress` how many of its photos are in. Throws if nothing
