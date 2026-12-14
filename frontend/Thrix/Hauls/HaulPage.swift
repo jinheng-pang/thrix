@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One haul: its name, where and when it was, and its items, with Add buys to log more
+/// One haul: its name, where and when it was, and its items, with + to log more
 /// into it. Shows the haul as the collection has it now, from the phone's copy, so it
 /// opens offline too.
 struct HaulPage: View {
@@ -18,8 +18,8 @@ struct HaulPage: View {
     @State private var lastSeen: (haul: Haul, items: [Item])?
     /// Deletes before the page opened, which aren't said here.
     @State private var deletedBefore: Int
-    /// Whether the new item picker is open, from Add buys.
-    @State private var isAddingBuys = false
+    /// Whether the new item picker is open, from +.
+    @State private var isAddingItems = false
     /// Whether this page is the one on top, not under an item's page.
     @State private var isShowing = false
     /// Whether it's saying the haul was deleted.
@@ -66,7 +66,7 @@ struct HaulPage: View {
                         grid
                     }
                     .padding(.horizontal, 20)
-                    // The last row can scroll clear of Add buys.
+                    // The last row can scroll clear of +.
                     .padding(.bottom, 120)
                 }
                 .coordinateSpace(.named(Self.space))
@@ -76,19 +76,19 @@ struct HaulPage: View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
-        .overlay(alignment: .bottom) { addBuys }
+        .overlay(alignment: .bottom) { addButton }
         .background(Color.paper)
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
-        .fullScreenCover(isPresented: $isAddingBuys, onDismiss: sayIfGone) {
+        .fullScreenCover(isPresented: $isAddingItems, onDismiss: sayIfGone) {
             NewItemPicker(
                 collection: collection, startingOn: haul,
-                onClose: { isAddingBuys = false },
+                onClose: { isAddingItems = false },
                 onSaved: {
                     // Back here, at the top, where the new items are.
                     jumpToTopCount += 1
-                    isAddingBuys = false
+                    isAddingItems = false
                 })
         }
         .alert("This haul was deleted", isPresented: $isGone) {
@@ -127,7 +127,7 @@ struct HaulPage: View {
     }
 
     private var isGoneHere: Bool {
-        collection.isLoaded && collection.haul(haulID) == nil && isShowing && !isAddingBuys
+        collection.isLoaded && collection.haul(haulID) == nil && isShowing && !isAddingItems
     }
 
     private func topBar(name: String?) -> some View {
@@ -193,8 +193,8 @@ struct HaulPage: View {
         }
     }
 
-    /// Add buys, floating over a fade, with "Item deleted" above it after a delete.
-    private var addBuys: some View {
+    /// +, floating over a fade, with "Item deleted" above it after a delete.
+    private var addButton: some View {
         ZStack(alignment: .bottom) {
             LinearGradient(
                 stops: [.init(color: .paper.opacity(0), location: 0), .init(color: .paper, location: 0.55)],
@@ -204,17 +204,17 @@ struct HaulPage: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
 
-            Button { isAddingBuys = true } label: {
-                Label("Add buys", systemImage: "plus")
-                    .font(.button)
+            Button { isAddingItems = true } label: {
+                // As the tab bar's +.
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.leading, 20)
-                    .padding(.trailing, 26)
-                    .frame(minHeight: 56)
-                    .background(Color.ink, in: .capsule)
+                    .frame(width: 56, height: 56)
+                    .background(Color.ink, in: .circle)
                     .shadow(color: .black.opacity(0.18), radius: 15, y: 12)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Log items into this haul")
             .padding(.bottom, 30)
             .overlay(alignment: .top) {
                 if deletedCount > deletedBefore {
