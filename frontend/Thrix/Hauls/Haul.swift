@@ -18,6 +18,11 @@ struct ChosenHaul: Equatable, Sendable {
 }
 
 extension Haul {
+    /// The same haul with another count.
+    func with(itemCount: Int) -> Haul {
+        Haul(id: id, name: name, date: date, itemCount: itemCount)
+    }
+
     /// Such as "Sat 12 Dec · 3 items", or "… 3 items so far" while more are being added.
     func summary(today: HaulDate, soFar: Bool = false) -> String {
         let items = itemCount == 1 ? "1 item" : "\(itemCount) items"

@@ -138,9 +138,9 @@ final class ItemCollection {
 
     /// Saves a batch and puts its items first. If that fails, none are saved.
     func save(_ batch: BatchToSave, progress: (_ done: Int, _ total: Int) -> Void) async throws {
-        let saved: BatchSaved
+        let result: BatchSaved
         do {
-            saved = try await saveItems(batch, progress)
+            result = try await saveItems(batch, progress)
         } catch ItemStorage.Refusal.haulRemoved {
             // So it's gone from the haul sheet too.
             Task { await load() }
@@ -148,7 +148,7 @@ final class ItemCollection {
         }
         let new = batch.items.enumerated().map { position, item in
             SavedItem(
-                id: item.id, batch: batch.id, haul: saved.haul.id, loggedAt: saved.loggedAt,
+                id: item.id, batch: batch.id, haul: result.haul.id, loggedAt: result.loggedAt,
                 position: position,
                 mainPhoto: item.mainPhoto.id, smallPhoto: nil,
                 extraPhotos: item.extraPhotos.map(\.id), notes: item.notes)
@@ -158,9 +158,9 @@ final class ItemCollection {
 
         let ids = Set(new.map(\.id))
         savedHere = new + savedHere.filter { !ids.contains($0.id) }
-        let hadLoaded = self.saved != nil
-        let all = new + (self.saved ?? []).filter { !ids.contains($0.id) }
-        take(all, knowing: [saved.haul])
+        let hadLoaded = saved != nil
+        let all = new + (saved ?? []).filter { !ids.contains($0.id) }
+        take(all, knowing: [result.haul])
         // What's on AWS comes with them.
         if !hadLoaded { await load() }
     }
@@ -176,6 +176,11 @@ final class ItemCollection {
             ($0.haul.date, $0.newest?.loggedAt ?? .distantPast)
                 > ($1.haul.date, $1.newest?.loggedAt ?? .distantPast)
         }
+    }
+
+    /// Whether there's a collection to show, from the phone's copy or AWS.
+    var isLoaded: Bool {
+        if case .loaded = state { true } else { false }
     }
 
     /// The haul a new batch starts in: the one that got the latest batch, if that was
@@ -398,7 +403,7 @@ final class ItemCollection {
         var seen = Set<UUID>()
         return known.compactMap { haul in
             guard let count = counts[haul.id], seen.insert(haul.id).inserted else { return nil }
-            return Haul(id: haul.id, name: haul.name, date: haul.date, itemCount: count)
+            return haul.with(itemCount: count)
         }
     }
 
@@ -423,9 +428,7 @@ final class ItemCollection {
             }
             try await StandIns.shared.pretendToSave(batch, progress: progress)
             let haul = batch.haul.haul
-            return BatchSaved(loggedAt: .now, haul: Haul(
-                id: haul.id, name: haul.name, date: haul.date,
-                itemCount: haul.itemCount + batch.items.count))
+            return BatchSaved(loggedAt: .now, haul: haul.with(itemCount: haul.itemCount + batch.items.count))
         }
         #else
         let save: SendBatch = { try await storage.save($0, progress: $1) }

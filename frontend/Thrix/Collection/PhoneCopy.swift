@@ -1,7 +1,7 @@
 import UIKit
 
-/// The phone's copy of the collection, so it can be browsed offline: a list of items, a
-/// list of their hauls and a small photo of each item, as plain files in one folder. Signing out wipes the folder even
+/// The phone's copy of the collection, so it can be browsed offline: a list of items,
+/// a list of their hauls and a small photo of each item, as plain files in one folder. Signing out wipes the folder even
 /// while it's in use, so a read just finds nothing (docs/adr/0003).
 @MainActor
 final class PhoneCopy {

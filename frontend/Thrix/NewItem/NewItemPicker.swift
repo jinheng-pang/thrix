@@ -182,7 +182,5 @@ struct NewItemPicker: View {
 }
 
 #if DEBUG
-#if DEBUG
 #Preview { NewItemPicker(collection: .preview { SampleItems.all }, onClose: {}, onSaved: {}) }
-#endif
 #endif

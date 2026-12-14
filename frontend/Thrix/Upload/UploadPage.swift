@@ -56,9 +56,11 @@ struct UploadPage: View {
         .toolbar(.hidden)
         .disabled(batch.nextStep.isSaving)
         .onAppear {
-            batch.start(on: collection.startingHaul)
+            startHaul()
             batch.checkPhotos()
         }
+        // The collection may still be loading when the page first opens.
+        .onChange(of: collection.isLoaded) { startHaul() }
         .sheet(isPresented: $isChoosingHaul, onDismiss: openNewHaul) { haulSheet }
         .fullScreenCover(isPresented: $isMakingHaul) {
             NewHaulPage { name, date in batch.makeHaul(named: name, on: date) }
@@ -119,6 +121,11 @@ struct UploadPage: View {
                 if haul.id != batch.newHaul?.id { batch.choose(haul) }
                 isChoosingHaul = false
             })
+    }
+
+    /// Starts on today's latest haul, once the collection is there to say which that is.
+    private func startHaul() {
+        if collection.isLoaded { batch.start(on: collection.startingHaul) }
     }
 
     private func chooseHaul() {

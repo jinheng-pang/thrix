@@ -74,9 +74,7 @@ struct ItemStorage {
         let saved = try SavedItem.decoder.decode(Saved.self, from: reply.data)
         return BatchSaved(
             loggedAt: saved.items.first?.loggedAt ?? .now,
-            haul: saved.haul ?? Haul(
-                id: batch.haul.haul.id, name: batch.haul.haul.name, date: batch.haul.haul.date,
-                itemCount: 0))
+            haul: saved.haul ?? batch.haul.haul.with(itemCount: 0))
     }
 
     /// Every item in the account's collection, in no particular order, and every haul.
