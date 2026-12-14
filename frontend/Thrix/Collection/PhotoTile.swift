@@ -42,7 +42,11 @@ final class PhotoTile: UICollectionViewCell {
 
     required init?(coder: NSCoder) { fatalError("Not used") }
 
+    /// Its label is worked out when VoiceOver asks, so it says "Today" on the right day.
+    private var item: Item?
+
     func show(_ item: Item, photo load: @escaping (Item) async -> UIImage?) {
+        self.item = item
         if shown != item.id {
             shown = item.id
             photo.image = nil
@@ -57,8 +61,11 @@ final class PhotoTile: UICollectionViewCell {
         }
         badge.isHidden = !item.isPrettifying
         if item.isPrettifying { spinner.startAnimating() } else { spinner.stopAnimating() }
-        let date = item.loggedAt.formatted(date: .long, time: .omitted)
-        accessibilityLabel = "Item logged \(date)" + (item.isPrettifying ? ", prettifying" : "")
+    }
+
+    override var accessibilityLabel: String? {
+        get { item?.spokenLabel(today: HaulDate(.now)) }
+        set {}
     }
 
     override var isHighlighted: Bool {

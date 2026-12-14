@@ -1,11 +1,21 @@
 import SwiftUI
 
+/// Which of the collection's two views is shown.
+enum CollectionShown {
+    case items, hauls
+}
+
 struct CollectionView: View {
     let collection: ItemCollection
-    /// Goes up each time the grid should jump to the top.
+    /// Goes up each time the view shown should jump to the top.
     let jumpToTopCount: Int
     let onLogItem: () -> Void
     let onOpen: (Item) -> Void
+    /// Opens a haul from the Hauls view.
+    let onOpenHaul: (Haul) -> Void
+
+    /// Items each time the app opens, then whatever was picked while it's open.
+    @State private var shown = CollectionShown.items
 
     var body: some View {
         Group {
@@ -14,8 +24,8 @@ struct CollectionView: View {
             case .loaded([]): EmptyCollection(onLogItem: onLogItem)
             case .loaded(let items):
                 FullCollection(
-                    items: items, photo: collection.photo, jumpToTopCount: jumpToTopCount,
-                    onOpen: onOpen)
+                    collection: collection, items: items, shown: $shown,
+                    jumpToTopCount: jumpToTopCount, onOpen: onOpen, onOpenHaul: onOpenHaul)
             case .failed: FailedCollection { Task { await collection.load() } }
             }
         }
@@ -40,48 +50,87 @@ private struct CollectionTitle: View {
     }
 }
 
+/// Both views stay loaded, so each keeps its place.
 private struct FullCollection: View {
+    let collection: ItemCollection
     let items: [Item]
-    let photo: (Item) async -> UIImage?
+    @Binding var shown: CollectionShown
     let jumpToTopCount: Int
     let onOpen: (Item) -> Void
+    let onOpenHaul: (Haul) -> Void
 
     @AppStorage("collectionZoom") private var level = ZoomLevel.three
     @State private var position = PhotoGridPosition()
-    @State private var titleHeight: CGFloat = 0
+    @State private var headerHeight: CGFloat = 0
     @State private var monthHeight: CGFloat = 0
+    /// Go up each time that view should jump to the top: only the one shown does.
+    @State private var itemsJumpCount = 0
+    @State private var haulsJumpCount = 0
 
     var body: some View {
-        GeometryReader { screen in
-            let safe = screen.safeAreaInsets
-            ZStack(alignment: .topLeading) {
-                PhotoGrid(
-                    items: items, photo: photo, level: $level, position: position,
-                    top: safe.top + titleHeight + monthHeight + 28,
-                    bottom: safe.bottom + 14,
-                    topCover: safe.top + monthHeight + 8,
-                    jumpToTopCount: jumpToTopCount, onTap: onOpen
-                )
-                .ignoresSafeArea()
+        // Below the safe area: the space above the first row, and the part of it that still
+        // covers the rows after scrolling.
+        let top = headerHeight + monthHeight + 28
+        let topCover = monthHeight + 8
+        ZStack {
+            GeometryReader { screen in
+                let safe = screen.safeAreaInsets
+                ZStack(alignment: .topLeading) {
+                    PhotoGrid(
+                        items: items, photo: collection.photo, level: $level, position: position,
+                        top: safe.top + top,
+                        bottom: safe.bottom + 14,
+                        topCover: safe.top + topCover,
+                        jumpToTopCount: itemsJumpCount, onTap: onOpen
+                    )
+                    .ignoresSafeArea()
 
-                fades(safe)
+                    chrome(
+                        scrolled: position.scrolled,
+                        month: position.topItem.map { HaulMonth(containing: $0.day).title })
+                }
+            }
+            .modifier(Shown(shown == .items))
 
-                CollectionTitle(
-                    subtitle: "\(items.count) \(items.count == 1 ? "item" : "items") logged"
-                )
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { titleHeight = $0 }
-                .padding(.horizontal, 20)
-                .offset(y: -position.scrolled)
-                .allowsHitTesting(false)
-                .accessibilitySortPriority(2)
-
-                if let topItem = position.topItem { month(of: topItem) }
+            HaulList(
+                hauls: collection.recentHauls, today: collection.today, photo: collection.photo,
+                jumpToTopCount: haulsJumpCount, onOpen: onOpenHaul,
+                chrome: chrome, top: top, topCover: topCover)
+                .modifier(Shown(shown == .hauls))
+        }
+        .onChange(of: jumpToTopCount) {
+            switch shown {
+            case .items: itemsJumpCount += 1
+            case .hauls: haulsJumpCount += 1
             }
         }
     }
 
-    private func month(of item: Item) -> some View {
-        Text(item.loggedAt, format: .dateTime.month(.wide).year())
+    /// What floats over a view: the title, counts and switch, which scroll away with it, the
+    /// month of the top of it, which stops at the top, and the fades.
+    private func chrome(scrolled: CGFloat, month: String?) -> some View {
+        GeometryReader { screen in
+            ZStack(alignment: .topLeading) {
+                fades(screen.safeAreaInsets, scrolled: scrolled)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    CollectionTitle(subtitle: collection.counts).allowsHitTesting(false)
+                    CollectionSwitch(shown: $shown)
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
+                .padding(.horizontal, 20)
+                .offset(y: -scrolled)
+                .accessibilitySortPriority(2)
+
+                if let month { self.month(month, scrolled: scrolled) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilitySortPriority(1)
+    }
+
+    private func month(_ title: String, scrolled: CGFloat) -> some View {
+        Text(title)
             .font(.manrope(13, .semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -91,17 +140,17 @@ private struct FullCollection: View {
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { monthHeight = $0 }
             .padding(.horizontal, 20)
             // Scrolls with the title, then stops at the top.
-            .offset(y: max(4, titleHeight + 14 - position.scrolled))
+            .offset(y: max(4, headerHeight + 14 - scrolled))
             .allowsHitTesting(false)
             .accessibilitySortPriority(1)
     }
 
     /// Keep the clock and the nav bar readable over the photos.
-    private func fades(_ safe: EdgeInsets) -> some View {
+    private func fades(_ safe: EdgeInsets, scrolled: CGFloat) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.paper, .paper.opacity(0)], startPoint: .top, endPoint: .bottom)
                 .frame(height: safe.top + 24)
-                .opacity(min(1, max(0, position.scrolled / 40)))
+                .opacity(min(1, max(0, scrolled / 40)))
             Spacer(minLength: 0)
             LinearGradient(colors: [.paper.opacity(0), .paper], startPoint: .top, endPoint: .bottom)
                 .frame(height: safe.bottom + 24)
@@ -109,6 +158,36 @@ private struct FullCollection: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Switches between the Items and Hauls views. VoiceOver reads it as two buttons.
+private struct CollectionSwitch: View {
+    @Binding var shown: CollectionShown
+
+    var body: some View {
+        HStack(spacing: 0) {
+            option(.items, "Items")
+            option(.hauls, "Hauls")
+        }
+        .padding(4)
+        .background(.white, in: .capsule)
+        .overlay(Capsule().strokeBorder(.black.opacity(0.06)))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func option(_ value: CollectionShown, _ title: String) -> some View {
+        let isOn = shown == value
+        return Button { shown = value } label: {
+            Text(title)
+                .font(.manrope(15, .semibold))
+                .foregroundStyle(isOn ? .white : Color.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isOn ? Color.ink : .clear, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

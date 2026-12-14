@@ -49,7 +49,7 @@ The most **items** one **account** can log in a day. A **batch** that would go o
 _Avoid_: Limit, quota
 
 **Collection**:
-All the **items** in one **account**, newest first.
+All the **items** in one **account**, shown as items (newest **haul date** first) or as **hauls**.
 _Avoid_: Home, album, closet, library
 
 **Phone copy**:

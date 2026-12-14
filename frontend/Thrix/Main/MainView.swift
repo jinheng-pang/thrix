@@ -23,7 +23,9 @@ struct MainView: View {
             ZStack {
                 CollectionView(
                     collection: collection, jumpToTopCount: jumpToTopCount,
-                    onLogItem: { isLogging = true }, onOpen: { openItems = [$0] }
+                    onLogItem: { isLogging = true }, onOpen: { openItems = [$0] },
+                    // Opens the haul page, once that's built (#12).
+                    onOpenHaul: { _ in }
                 )
                 .modifier(Shown(tab == .collection))
                 ProfileView(account: account)
@@ -92,20 +94,6 @@ private struct DeletedToast: View {
                     withAnimation { isShown = false }
                 }
         }
-    }
-}
-
-/// Hides a tab without unloading it.
-private struct Shown: ViewModifier {
-    let isShown: Bool
-
-    init(_ isShown: Bool) { self.isShown = isShown }
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .accessibilityHidden(!isShown)
     }
 }
 
