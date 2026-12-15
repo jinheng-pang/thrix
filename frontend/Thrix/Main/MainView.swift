@@ -14,15 +14,21 @@ struct MainView: View {
     @State private var deletedCount = 0
     /// The same for a haul's page to go back to.
     @State private var haulPageDeletedCount = 0
+    @State private var thriftMap: ThriftMap
+    /// How much of the screen the Map tab's pin sheet covers, and the most it can.
+    @State private var sheetHeight: CGFloat = 0
+    @State private var screenHeight: CGFloat = 0
+    @State private var tabBarHeight: CGFloat = 0
 
     init(account: Account, collection: ItemCollection) {
         self.account = account
         _collection = State(initialValue: collection)
+        _thriftMap = State(initialValue: ThriftMap(collection: collection))
     }
 
     var body: some View {
         NavigationStack(path: $pages) {
-            // Both stay loaded, so each tab keeps its place.
+            // All stay loaded, so each tab keeps its place.
             ZStack {
                 CollectionView(
                     collection: collection, jumpToTopCount: jumpToTopCount,
@@ -30,6 +36,8 @@ struct MainView: View {
                     onOpenHaul: { pages = [.haul($0.id)] }
                 )
                 .modifier(Shown(tab == .collection))
+                MapTab(map: thriftMap, isShown: tab == .map, sheetHeight: openSheet == nil ? 0 : sheetHeight)
+                    .modifier(Shown(tab == .map))
                 ProfileView(account: account)
                     .modifier(Shown(tab == .profile))
             }
@@ -38,15 +46,21 @@ struct MainView: View {
             .foregroundStyle(Color.ink)
             .safeAreaInset(edge: .bottom) {
                 TabBar(selection: tab, onSelect: select) { isLogging = true }
-                    .overlay(alignment: .top) {
-                        if deletedCount > 0 {
-                            DeletedToast()
-                                .offset(y: -66)
-                                // Starts the four seconds again for another delete.
-                                .id(deletedCount)
-                        }
-                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabBarHeight = $0 }
             }
+            // Over the nav bar.
+            .overlay(alignment: .bottom) { sheet }
+            // Above the nav bar, or the Map tab's sheet if it's open.
+            .overlay(alignment: .bottom) {
+                if deletedCount > 0 {
+                    DeletedToast()
+                        .padding(.bottom, openSheet == nil ? tabBarHeight + 22 : sheetHeight + 16)
+                        // Starts the four seconds again for another delete.
+                        .id(deletedCount)
+                }
+            }
+            .animation(.snappy(duration: 0.3), value: openSheet?.id)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { screenHeight = $0 }
             .toolbar(.hidden)
             .navigationDestination(for: Page.self) { page in
                 switch page {
@@ -56,7 +70,8 @@ struct MainView: View {
                     HaulPage(
                         collection: collection, haulID: haul, deletedCount: haulPageDeletedCount,
                         onOpen: { pages.append(.item($0)) },
-                        // Back to My collection, on the Hauls view it was opened from.
+                        // Back to the tab it was opened from: My collection on the Hauls
+                        // view, or the Map.
                         onGone: { pages = [] })
                 }
             }
@@ -64,6 +79,23 @@ struct MainView: View {
         .fullScreenCover(isPresented: $isLogging) {
             NewItemPicker(
                 collection: collection, onClose: { isLogging = false }, onSaved: showNewItems)
+        }
+        .task { await thriftMap.watch(.live) }
+    }
+
+    /// The Map tab's open pin, while the Map is showing.
+    private var openSheet: MapPin? {
+        tab == .map ? thriftMap.sheet : nil
+    }
+
+    @ViewBuilder private var sheet: some View {
+        if let pin = openSheet {
+            PlaceSheet(
+                pin: pin, today: collection.today, maxHeight: screenHeight / 2, photo: collection.photo(of:),
+                onOpen: { pages = [.haul($0.id)] }, onClose: thriftMap.close
+            )
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
+            .transition(.move(edge: .bottom))
         }
     }
 
@@ -79,6 +111,9 @@ struct MainView: View {
 
     private func select(_ tapped: Tab) {
         if tapped == .collection, tab == .collection { jumpToTopCount += 1 }
+        if tapped == .map, tab == .map { thriftMap.tabTappedAgain() }
+        // Quietly takes on changes, as the haul page does. Offline, the copy stays.
+        if tapped == .map, tab != .map { Task { await collection.load() } }
         tab = tapped
     }
 
@@ -91,11 +126,13 @@ struct MainView: View {
 
 private enum Tab: String {
     case collection = "Collection"
+    case map = "Map"
     case profile = "Profile"
 
     var icon: String {
         switch self {
         case .collection: "square.grid.2x2"
+        case .map: "map"
         case .profile: "person"
         }
     }
@@ -109,6 +146,7 @@ private struct TabBar: View {
     var body: some View {
         HStack(spacing: 0) {
             tabButton(.collection)
+            tabButton(.map)
             Button(action: onLogItem) {
                 Image(systemName: "plus")
                     .font(.system(size: 22, weight: .semibold))
