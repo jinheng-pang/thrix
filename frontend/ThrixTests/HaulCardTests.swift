@@ -62,6 +62,21 @@ struct HaulCardTests {
         #expect(HaulZoom.pairs.pinched(1.05) == .pairs)
     }
 
+    @Test func theCardsFollowTheFingersPartOfTheWay() {
+        #expect(HaulZoom.pairs.shownScale(1) == 1)
+        #expect(HaulZoom.pairs.shownScale(0.9) == 0.95)
+        #expect(HaulZoom.pairs.shownScale(1.1) == 1.05)
+    }
+
+    @Test func theCardsOnlyStretchALittleAtEitherEnd() {
+        #expect(HaulZoom.list.shownScale(0.5) > 0.95)
+        #expect(HaulZoom.list.shownScale(0.5) < 1)
+        #expect(HaulZoom.mosaic.shownScale(3) < 1.1)
+        #expect(HaulZoom.mosaic.shownScale(3) > 1)
+        // Going the other way still follows the fingers.
+        #expect(HaulZoom.list.shownScale(1.1) == 1.05)
+    }
+
     @Test @MainActor func theSizeIsRememberedApartFromTheItemsGrids() throws {
         let settings = try #require(UserDefaults(suiteName: UUID().uuidString))
         let items = AppStorage(wrappedValue: ZoomLevel.three, ZoomLevel.savedKey, store: settings)
