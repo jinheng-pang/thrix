@@ -13,6 +13,11 @@ export function capReached(settings: Settings) {
   return json(429, { error: "Daily cap reached", cap: settings.dailyCap });
 }
 
+/** The reply when the haul that items are sent to isn't there, which the app can tell apart. */
+export function haulRemoved(haul: string) {
+  return json(409, { error: "The haul was removed", removedHaul: haul });
+}
+
 /** One item in a batch, as the app sends it. The app makes all the IDs. */
 export interface NewItem {
   id: string;
@@ -98,7 +103,7 @@ export type HaulDetails = { date: string } & ({ name: string } | { place: NewPla
 /** A haul the app made, sent with the first batch that goes into it. */
 export type NewHaul = { id: string } & HaulDetails;
 
-/** The haul a batch goes into, as the app sends it: one already saved, or a new one. */
+/** The haul a batch or a moved item goes into, as the app sends it: one already saved, or a new one. */
 export type HaulChoice = { id: string } | NewHaul;
 
 export function isNewHaul(haul: HaulChoice): haul is NewHaul {
@@ -113,8 +118,13 @@ export function readHaul(body: string | undefined): HaulChoice | { problem: stri
   } catch {
     return { problem: "The body isn't JSON" };
   }
+  return readChoice(haul);
+}
+
+/** A haul that's already saved, or a new one, or what's wrong with it. */
+function readChoice(haul: any): HaulChoice | { problem: string } {
   if (typeof haul !== "object" || haul === null || !isId(haul.id)) {
-    return { problem: "A batch needs a haul with an ID" };
+    return { problem: "It needs a haul with an ID" };
   }
   if (haul.name === undefined && haul.place === undefined && haul.date === undefined) return { id: haul.id };
   const details = readDetails(haul);
@@ -202,8 +212,11 @@ function isDay(date: unknown): date is string {
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === date;
 }
 
-/** What an edit can change: an item's extra photos and notes, as they should be now. */
-export type Edit = Pick<NewItem, "extraPhotos" | "notes">;
+/**
+ * What an edit can change: an item's extra photos and notes, as they should be now, and the
+ * haul it's in. With no haul, or its own, it stays where it is.
+ */
+export type Edit = Pick<NewItem, "extraPhotos" | "notes"> & { haul?: HaulChoice };
 
 /**
  * An edit of `item`, from a request, or what's wrong with it. It has the same limits as
@@ -225,7 +238,10 @@ export function readEdit(
   if (hasRepeats([item.mainPhoto, ...edit.extraPhotos].map((photo) => photo.toLowerCase()))) {
     return { problem: "A photo is used twice" };
   }
-  return { extraPhotos: edit.extraPhotos, notes: edit.notes };
+  const { extraPhotos, notes } = edit;
+  if (edit.haul === undefined) return { extraPhotos, notes };
+  const haul = readChoice(edit.haul);
+  return "problem" in haul ? haul : { extraPhotos, notes, haul };
 }
 
 /** What makes an item too big, if anything. */

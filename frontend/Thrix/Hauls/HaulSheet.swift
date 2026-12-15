@@ -79,17 +79,19 @@ struct HaulSheet: View {
 
     private func haulRow(_ row: RecentHaul, isNew: Bool) -> some View {
         let isChosen = row.id == chosen
-        let detail = isNew
-            ? ChosenHaul(haul: row.haul, isNew: true).summary(today: today)
-            : row.haul.summary(today: today)
+        let detail = ChosenHaul(haul: row.haul, isNew: isNew).summary(today: today, soFar: false)
         return Button { onPick(row.haul) } label: {
             HStack(spacing: 12) {
                 HaulThumbnail(item: row.newest, photo: photo)
                 HaulLines(name: row.haul.name, detail: detail, hasPlace: row.haul.place != nil)
                 if row.id == nowIn {
                     Text("Now in")
-                        .font(.manrope(12, .bold))
+                        .font(.manrope(11, .bold))
                         .foregroundStyle(Color.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.well, in: .capsule)
+                        .fixedSize()
                 }
                 Tick(isOn: isChosen)
             }

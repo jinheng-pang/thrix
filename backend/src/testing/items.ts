@@ -86,10 +86,14 @@ export function newBatch(
   };
 }
 
-/** What an edit sends: the item's extra photos and notes as they should be now. */
+/**
+ * What an edit sends: the item's extra photos and notes as they should be now, and the haul
+ * to move it to, if any.
+ */
 export interface TestChange {
   extraPhotos: string[];
   notes: string;
+  haul?: TestHaul;
 }
 
 /** What an edit of a haul sends: its date, and a name or a place, as they should be now. */

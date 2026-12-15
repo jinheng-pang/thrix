@@ -35,7 +35,7 @@ enum NextStep: Equatable {
         case .checkAgain(.down): "Couldn't check your photos."
         case .saveAgain(.down): "Couldn't save your items."
         case .saveAgain(.dailyCap(let cap)): "You can log \(cap) items a day. Try again tomorrow."
-        case .chooseHaul(removed: true): "This haul was removed. Choose another one."
+        case .chooseHaul(removed: true): ChosenHaul.removedMessage
         case .saving, .fix, .checking, .save, .chooseHaul(removed: false): nil
         }
     }

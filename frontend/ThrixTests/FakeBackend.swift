@@ -136,23 +136,13 @@ final class FakeBackend {
         // Saving again keeps the haul it was first saved in, while that's there.
         let earlier = (batches[batch]?.first?["haul"] as? String).flatMap { haulCount($0) > 0 ? $0 : nil }
         let haul = earlier ?? id
-        if earlier == nil, haulCount(id) == 0 {
-            guard let date = chosen["date"] as? String else {
-                return (409, ["error": "The haul was removed", "removedHaul": id])
-            }
-            if let place = chosen["place"] as? [String: Any], let placeID = place["id"] as? String {
-                // A place keeps its details while it's used, and is brought back if it went.
-                if placeHaulCount(placeID) == 0 { placeDetails[placeID] = place }
-                haulDetails[id] = ["id": id, "place": placeID, "date": date]
-            } else if let name = chosen["name"] as? String {
-                haulDetails[id] = ["id": id, "name": name, "date": date]
-            } else {
-                return (400, ["error": "A new haul needs a name or a place"])
-            }
-        }
+        if earlier == nil, let refused = makeIfNew(id, chosen) { return refused }
         let isNew = batches[batch] == nil
         loggedToday += items.count - (batches[batch]?.count ?? 0)
-        batches[batch] = items.map { $0.merging(["haul": haul]) { $1 } }
+        // One that's been moved since an earlier try stays where it is now.
+        let hauls = Dictionary(
+            uniqueKeysWithValues: (batches[batch] ?? []).map { ($0["id"] as? String ?? "", $0["haul"] ?? haul) })
+        batches[batch] = items.map { $0.merging(["haul": hauls[$0["id"] as? String ?? ""] ?? haul]) { $1 } }
         if isNew { logged[batch] = now }
         let loggedAt = Self.javaScriptTime.string(from: logged[batch]!)
         var reply: [String: Any] = [
@@ -161,6 +151,24 @@ final class FakeBackend {
         ]
         if let place = haulDetails[haul]?["place"] as? String { reply["place"] = listedPlace(place) }
         return (isNew ? 201 : 200, reply)
+    }
+
+    /// Makes a haul that items are sent to if it isn't there, or says why it can't.
+    private func makeIfNew(_ id: String, _ chosen: [String: Any]) -> (Int, [String: Any])? {
+        guard haulCount(id) == 0 else { return nil }
+        guard let date = chosen["date"] as? String else {
+            return (409, ["error": "The haul was removed", "removedHaul": id])
+        }
+        if let place = chosen["place"] as? [String: Any], let placeID = place["id"] as? String {
+            // A place keeps its details while it's used, and is brought back if it went.
+            if placeHaulCount(placeID) == 0 { placeDetails[placeID] = place }
+            haulDetails[id] = ["id": id, "place": placeID, "date": date]
+        } else if let name = chosen["name"] as? String {
+            haulDetails[id] = ["id": id, "name": name, "date": date]
+        } else {
+            return (400, ["error": "A new haul needs a name or a place"])
+        }
+        return nil
     }
 
     private nonisolated(unsafe) static let javaScriptTime = {
@@ -260,7 +268,11 @@ final class FakeBackend {
         return (200, ["uploads": links])
     }
 
+    /// What each edit of an item sent, in order.
+    private(set) var sentEdits: [[String: Any]] = []
+
     private func saveEdit(_ id: String, _ edit: [String: Any]) -> (Int, [String: Any]) {
+        sentEdits.append(edit)
         guard let (batch, position) = find(id) else { return (404, ["error": "Not found"]) }
         let extras = edit["extraPhotos"] as? [String] ?? []
         let missing = extras.filter { !s3.files.keys.contains(Self.key($0, "full")) }
@@ -268,11 +280,17 @@ final class FakeBackend {
             return (409, ["error": "Some photos haven't arrived",
                           "missing": missing.map { ["photo": $0, "copy": "full"] }])
         }
+        if let chosen = edit["haul"] as? [String: Any], let haul = chosen["id"] as? String {
+            if let refused = makeIfNew(haul, chosen) { return refused }
+            batches[batch]![position]["haul"] = haul
+        }
         let had = batches[batch]![position]["extraPhotos"] as? [String] ?? []
         for removed in had where !extras.contains(removed) { s3.remove(Self.key(removed, "full")) }
         batches[batch]![position]["extraPhotos"] = extras
         batches[batch]![position]["notes"] = edit["notes"] ?? ""
-        return item(id)
+        let haul = batches[batch]![position]["haul"] as? String ?? ""
+        let places = [haulDetails[haul]?["place"] as? String].compactMap(\.self).map(listedPlace)
+        return (200, item(id).1.merging(["hauls": [listedHaul(haul)], "places": places]) { $1 })
     }
 
     /// The details sent with each edit of a haul, in order.

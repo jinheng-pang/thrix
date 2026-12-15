@@ -75,7 +75,11 @@ struct MainView: View {
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .item(let item):
-                    ItemPage(collection: collection, opened: item, onDeleted: showDeleted)
+                    ItemPage(
+                        collection: collection, opened: item,
+                        onOpenHaul: { pages = pages.openingHaul($0) },
+                        onHaulRemoved: takeOut,
+                        onDeleted: showDeleted)
                 case .haul(let haul):
                     HaulPage(
                         collection: collection, haulID: haul, deletedCount: haulPageDeletedCount,
@@ -121,6 +125,16 @@ struct MainView: View {
         case .collection: say(.item)
         case .haulPage: haulPageDeletedCount += 1
         }
+    }
+
+    /// Takes the page of a haul that's gone out from under the item's page, with nothing to
+    /// see: unless it's told not to, the stack animates as if going back.
+    private func takeOut(haul: UUID) {
+        let left = pages.removing(haul: haul)
+        guard left != pages else { return }
+        var quietly = Transaction()
+        quietly.disablesAnimations = true
+        withTransaction(quietly) { pages = left }
     }
 
     /// Shows that one was deleted, over the tabs.

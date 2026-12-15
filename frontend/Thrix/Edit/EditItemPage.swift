@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Where an item's extra photos and notes are changed, or the item is deleted. Changes are
-/// a draft until Save changes is tapped.
+/// Where an item's extra photos and notes are changed, it's moved to another haul, or it's
+/// deleted. Changes are a draft until Save changes is tapped.
 struct EditItemPage: View {
     let collection: ItemCollection
     /// Called once the item is deleted from here.
@@ -29,7 +29,7 @@ struct EditItemPage: View {
         self.onDeleted = onDeleted
         self.onGone = onGone
         _edit = State(initialValue: ItemEdit(
-            item: item, loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check,
+            item: item, findHaul: collection.haul, loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check,
             save: { try await collection.edit(item, to: $0) },
             delete: { try await collection.delete(item) }))
     }
@@ -41,6 +41,7 @@ struct EditItemPage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         mainPhotoRow
+                        MoveHaulField(edit: edit, collection: collection, isTyping: $isTyping)
                         EditPhotosField(edit: edit, collection: collection).id(Part.extraPhotos)
                         NotesField(notes: $edit.notes, isTyping: $isTyping) {
                             scroller.scrollTo(Part.notes, anchor: .bottom)

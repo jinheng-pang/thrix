@@ -8,6 +8,7 @@ import {
   placeHaul,
   type TestBatch,
   type TestChange,
+  type TestHaul,
   type TestHaulEdit,
 } from "../testing/items";
 
@@ -801,9 +802,9 @@ describe("Editing an item", () => {
 
     const edited = await endpoint.edit(item.id, { extraPhotos: [kept, added], notes: "Vinnies, $8" });
 
-    // It gives back the item as the item page gets it.
+    // It gives back the item as the item page gets it, and the haul it's in.
     const { httpStatus, ...shown } = await endpoint.get(item.id);
-    expect(edited).toEqual({ httpStatus: 200, ...shown });
+    expect(edited).toEqual({ httpStatus: 200, ...shown, hauls: [{ ...batch.haul, itemCount: 1 }], places: [] });
     expect(shown).toMatchObject({
       extraPhotos: [kept, added],
       notes: "Vinnies, $8",
@@ -930,6 +931,294 @@ describe("Editing an item", () => {
     const saved = await endpoint.saveEdit(item.id, { extraPhotos: [shouted], notes: "" });
 
     expect(saved).toMatchObject({ httpStatus: 409, missing: [{ photo: shouted }] });
+  });
+});
+
+describe("Moving an item to another haul", () => {
+  /** An item in one haul, and another haul with an item of its own. */
+  async function twoHauls({ from = newHaul("Vinted") as TestHaul, to = newHaul("Savers") as TestHaul, count = 2 } = {}) {
+    const endpoint = await itemsEndpoint();
+    const batch = newBatch(count, { haul: from });
+    await endpoint.log(batch);
+    await endpoint.log(newBatch(1, { haul: to }));
+    return { endpoint, batch, item: batch.items[0] };
+  }
+
+  test("that's already saved changes both counts, and replies with the item and its haul", async () => {
+    const from = newHaul("Vinted");
+    const to = newHaul("Savers");
+    const { endpoint, item } = await twoHauls({ from, to });
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "Moved", haul: { id: to.id } });
+
+    expect(moved).toMatchObject({
+      httpStatus: 200,
+      id: item.id,
+      haul: to.id,
+      notes: "Moved",
+      loggedAt: "2026-12-13T10:00:00.000Z",
+      hauls: [{ ...to, itemCount: 2 }],
+      places: [],
+    });
+    const { hauls } = await endpoint.list();
+    expect(hauls).toHaveLength(2);
+    expect(hauls).toEqual(expect.arrayContaining([{ ...from, itemCount: 1 }, { ...to, itemCount: 2 }]));
+    expect((await endpoint.get(item.id)).haul).toBe(to.id);
+  });
+
+  test("that's new makes it, with a name", async () => {
+    const { endpoint, batch, item } = await twoHauls();
+    const made = newHaul("  Gift from Mum ", "2026-12-01");
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: made });
+
+    const after = { ...made, name: "Gift from Mum", itemCount: 1 };
+    expect(moved).toMatchObject({ httpStatus: 200, haul: made.id, hauls: [after], places: [] });
+    const { hauls } = await endpoint.list();
+    expect(hauls).toHaveLength(3);
+    expect(hauls).toContainEqual(after);
+    expect(hauls).toContainEqual({ ...batch.haul, itemCount: 1 });
+  });
+
+  test("that's new makes its place too, and the reply has it", async () => {
+    const { endpoint, item } = await twoHauls();
+    const place = newPlace();
+    const made = placeHaul(place);
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: made });
+
+    expect(moved).toMatchObject({
+      httpStatus: 200,
+      hauls: [{ id: made.id, place: place.id, date: made.date, itemCount: 1 }],
+      places: [{ ...place, haulCount: 1 }],
+    });
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 1 }]);
+  });
+
+  test("that's new at a place already saved counts there, and keeps the place's details", async () => {
+    const place = newPlace("Savers Brunswick");
+    const { endpoint, item } = await twoHauls({ to: placeHaul(place) });
+
+    const moved = await endpoint.edit(item.id, {
+      extraPhotos: [],
+      notes: "",
+      haul: placeHaul({ ...place, name: "Renamed" }, "2026-12-02"),
+    });
+
+    expect(moved.places).toEqual([{ ...place, haulCount: 2 }]);
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 2 }]);
+  });
+
+  test("that's new at a place removed meanwhile brings the place back", async () => {
+    const place = newPlace();
+    const { endpoint, item } = await twoHauls();
+    const gone = newBatch(1, { haul: placeHaul(place) });
+    await endpoint.log(gone);
+    await endpoint.delete(gone.items[0].id);
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: placeHaul(place) });
+
+    expect(moved).toMatchObject({ httpStatus: 200, places: [{ ...place, haulCount: 1 }] });
+    expect((await endpoint.list()).places).toEqual([{ ...place, haulCount: 1 }]);
+  });
+
+  test("as the last one out removes its old haul, and a place no other haul uses", async () => {
+    const to = newHaul("Savers");
+    const { endpoint, item } = await twoHauls({ from: placeHaul(), to, count: 1 });
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: { id: to.id } });
+
+    expect(moved.httpStatus).toBe(200);
+    expect(await endpoint.list()).toMatchObject({ hauls: [{ ...to, itemCount: 2 }], places: [] });
+  });
+
+  test("as the last one out keeps a place another haul uses", async () => {
+    const place = newPlace();
+    const to = placeHaul(place, "2026-12-01");
+    const { endpoint, item } = await twoHauls({ from: placeHaul(place), to, count: 1 });
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: { id: to.id } });
+
+    expect(moved.places).toEqual([{ ...place, haulCount: 1 }]);
+    expect(await endpoint.list()).toMatchObject({
+      hauls: [{ id: to.id, itemCount: 2 }],
+      places: [{ ...place, haulCount: 1 }],
+    });
+  });
+
+  test("as the last one out, to a new one at the same place, leaves the place's count alone", async () => {
+    const place = newPlace();
+    const { endpoint, item } = await twoHauls({ from: placeHaul(place), count: 1 });
+    const made = placeHaul(place, "2026-12-01");
+
+    const moved = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: made });
+
+    expect(moved).toMatchObject({ httpStatus: 200, hauls: [{ id: made.id }], places: [{ ...place, haulCount: 1 }] });
+    const { hauls, places } = await endpoint.list();
+    expect(hauls).toHaveLength(2);
+    expect(places).toEqual([{ ...place, haulCount: 1 }]);
+  });
+
+  test.each<[string, (from: string) => TestHaul | undefined]>([
+    ["no haul", () => undefined],
+    ["its own haul", (from) => ({ id: from })],
+    ["its own haul sent as a new one", (from) => ({ ...newHaul("Renamed"), id: from })],
+  ])("doesn't happen with %s", async (_, choose) => {
+    const { endpoint, batch, item } = await twoHauls({ from: placeHaul() });
+    const before = await endpoint.list();
+
+    const edited = await endpoint.edit(item.id, {
+      extraPhotos: [],
+      notes: "Changed",
+      haul: choose(batch.haul!.id),
+    });
+
+    expect(edited).toMatchObject({
+      httpStatus: 200,
+      notes: "Changed",
+      haul: batch.haul!.id,
+      hauls: [{ id: batch.haul!.id, itemCount: 2 }],
+      places: [{ haulCount: 1 }],
+    });
+    const after = await endpoint.list();
+    expect(after.hauls).toEqual(before.hauls);
+    expect(after.places).toEqual(before.places);
+  });
+
+  test("tried again makes no second haul, and counts nothing twice", async () => {
+    const { endpoint, item } = await twoHauls({ from: placeHaul(), count: 1 });
+    const change = { extraPhotos: [], notes: "", haul: placeHaul(newPlace("Salvos")) };
+
+    const first = await endpoint.edit(item.id, change);
+    const listed = await endpoint.list();
+    const again = await endpoint.edit(item.id, change);
+
+    expect(again).toEqual(first);
+    expect(await endpoint.list()).toEqual(listed);
+    expect(listed.hauls).toHaveLength(2);
+  });
+
+  test("is refused when that haul was removed, and changes nothing", async () => {
+    const { endpoint, batch, item } = await twoHauls();
+    const gone = newBatch();
+    await endpoint.log(gone);
+    await endpoint.delete(gone.items[0].id);
+    const added = randomUUID();
+    const change = { extraPhotos: [added], notes: "Changed", haul: { id: gone.haul!.id } };
+
+    const refused = await endpoint.edit(item.id, change);
+
+    expect(refused).toEqual({ httpStatus: 409, error: "The haul was removed", removedHaul: gone.haul!.id });
+    expect(await endpoint.get(item.id)).toMatchObject({ extraPhotos: [], notes: "", haul: batch.haul!.id });
+    // Its new photo is left to be cleared.
+    expect(endpoint.tags.get(`items/mia/${added}`)).toEqual({ unsaved: "yes" });
+  });
+
+  test("to another account's looks the same as a removed one, and leaves it alone", async () => {
+    const { endpoint, item } = await twoHauls();
+    const leos = newBatch();
+    await endpoint.log(leos, "leo");
+
+    const refused = await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: { id: leos.haul!.id } });
+
+    expect(refused).toEqual({ httpStatus: 409, error: "The haul was removed", removedHaul: leos.haul!.id });
+    expect((await endpoint.list("leo")).hauls).toEqual([{ ...leos.haul, itemCount: 1 }]);
+  });
+
+  test.each<[string, unknown]>([
+    ["no ID", { name: "Vinnies", date: "2026-12-13" }],
+    ["an ID that isn't a UUID", { id: "vinnies" }],
+    ["a blank name", newHaul("  ")],
+    ["no date", { id: randomUUID(), name: "Vinnies" }],
+    ["a date two days ahead", newHaul("Vinnies", "2026-12-15")],
+    ["a name and a place", { ...placeHaul(), name: "Vinnies" }],
+    ["a place with no name", placeHaul(newPlace(""))],
+    ["nothing in it", null],
+  ])("is refused for a haul with %s, and changes nothing", async (_, haul) => {
+    const { endpoint, item } = await twoHauls();
+    const before = await endpoint.list();
+
+    const refused = await endpoint.saveEdit(item.id, { extraPhotos: [], notes: "Changed", haul: haul as TestHaul });
+
+    expect(refused).toEqual({ httpStatus: 400, error: expect.any(String) });
+    expect(await endpoint.list()).toEqual(before);
+  });
+
+  test("isn't undone by saving its batch again, which counts nothing twice", async () => {
+    const to = newHaul("Savers");
+    const { endpoint, batch, item } = await twoHauls({ to });
+    await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: { id: to.id } });
+    const before = await endpoint.list();
+
+    const again = await endpoint.log(batch);
+
+    expect(again.httpStatus).toBe(200);
+    expect(again.items.map(({ haul }: any) => haul)).toEqual([to.id, batch.haul!.id]);
+    expect(await endpoint.list()).toEqual(before);
+  });
+
+  test.each(["as new", "by its ID"])(
+    "as the last one out isn't undone by saving its batch again with the old haul %s",
+    async (sent) => {
+      const to = newHaul("Savers");
+      const { endpoint, batch, item } = await twoHauls({ from: placeHaul(), to, count: 1 });
+      await endpoint.edit(item.id, { extraPhotos: [], notes: "", haul: { id: to.id } });
+      const before = await endpoint.list();
+
+      const again = await endpoint.log(sent === "as new" ? batch : { ...batch, haul: { id: batch.haul!.id } });
+
+      expect(again).toMatchObject({ httpStatus: 200, items: [{ id: item.id, haul: to.id }] });
+      expect(await endpoint.list()).toEqual(before);
+    },
+  );
+
+  test("on two phones at the same moment keeps one of them, and counts stay right", async () => {
+    for (let round = 0; round < 5; round++) {
+      const endpoint = await itemsEndpoint();
+      const batch = newBatch(1, { haul: placeHaul(newPlace("First")) });
+      await endpoint.log(batch);
+      const to = [placeHaul(newPlace("Second")), placeHaul(newPlace("Third"))];
+
+      const moves = await Promise.all(
+        to.map((haul) => endpoint.saveEdit(batch.items[0].id, { extraPhotos: [], notes: "", haul })),
+      );
+
+      expect(moves.map(({ httpStatus }) => httpStatus)).toEqual([200, 200]);
+      const { items, hauls, places } = await endpoint.list();
+      expect(hauls).toEqual([{ id: items[0].haul, place: places[0].id, date: "2026-12-13", itemCount: 1 }]);
+      expect(places).toHaveLength(1);
+      expect(places[0].haulCount).toBe(1);
+    }
+  });
+
+  test("of two items out of one haul at the same moment removes it, and counts both", async () => {
+    for (let round = 0; round < 5; round++) {
+      const to = newHaul("Savers");
+      const { endpoint, batch } = await twoHauls({ from: placeHaul(), to });
+
+      await Promise.all(
+        batch.items.map(({ id }) => endpoint.saveEdit(id, { extraPhotos: [], notes: "", haul: { id: to.id } })),
+      );
+
+      expect(await endpoint.list()).toMatchObject({ hauls: [{ ...to, itemCount: 3 }], places: [] });
+    }
+  });
+
+  test("out of a haul as it's deleted leaves no wrong count, and no item without its photos", async () => {
+    for (let round = 0; round < 10; round++) {
+      const to = placeHaul(newPlace("Savers"));
+      const { endpoint, batch, item } = await twoHauls({ from: placeHaul(), to, count: 3 });
+
+      await Promise.all([
+        endpoint.deleteHaul(batch.haul!.id),
+        endpoint.saveEdit(item.id, { extraPhotos: [], notes: "", haul: { id: to.id } }),
+      ]);
+
+      const { items, hauls, places } = await endpoint.list();
+      expect(hauls).toEqual([{ id: to.id, place: to.place.id, date: to.date, itemCount: items.length }]);
+      expect(places).toEqual([{ ...to.place, haulCount: 1 }]);
+      for (const { mainPhoto } of items) expect(endpoint.photos.has(`items/mia/${mainPhoto.id}`)).toBe(true);
+    }
   });
 });
 

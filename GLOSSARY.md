@@ -61,7 +61,7 @@ The **items** logged together in one go, each starting from one picked or taken 
 _Avoid_: Haul (where they came from), upload, set
 
 **Haul**:
-The **items** got on one day from one place, or from somewhere with only a name, such as "Vinted". Every **item** is in one haul, and one haul can get several **batches**. A haul with no items left is removed.
+The **items** got on one day from one place, or from somewhere with only a name, such as "Vinted". Every **item** is in one haul, and one haul can get several **batches**. An item can be moved to another haul later. A haul with no items left is removed.
 _Avoid_: Trip, shop, store, purchase
 
 **Place**:

@@ -51,8 +51,14 @@ export function unsaved<T extends Pick<NewItem, "id">>(items: T[], before: Saved
 const MAX_WRITES = 100;
 
 /**
- * A haul's items in groups small enough to delete together: each item, the records of the
- * batches they're from, the haul and its place are a write each.
+ * Writes kept for hauls and places when items are deleted together: the haul and its place,
+ * and the same for each of up to four hauls that other phones move some to meanwhile.
+ */
+const HAUL_WRITES = 10;
+
+/**
+ * A haul's items in groups small enough to delete together: each item and the records of the
+ * batches they're from are a write each, with room left for hauls and places.
  */
 export function deletableTogether(items: Item[]): Item[][] {
   const groups: Item[][] = [];
@@ -63,7 +69,7 @@ export function deletableTogether(items: Item[]): Item[][] {
     const more = batch.length + 1;
     if (writes + more > MAX_WRITES) {
       groups.push([]);
-      writes = 2;
+      writes = HAUL_WRITES;
     }
     groups.at(-1)!.push(...batch);
     writes += more;
@@ -81,6 +87,19 @@ export type Refusal =
   | "cap"
   /** The haul it was sent with isn't there: removed, or never made. */
   | "removed";
+
+/** An edited item, with the haul it's in now and that haul's place. */
+export interface Edited {
+  item: Item;
+  haul?: Haul;
+  place?: Place;
+}
+
+/** A haul whose count changes, as it was if it was there. At none left, it's removed. */
+interface HaulChange {
+  before?: Haul;
+  after: Haul;
+}
 
 /**
  * Every account's items, kept in one DynamoDB table. Each account's rows share its
@@ -112,7 +131,8 @@ export class Items {
 
   /**
    * Saves all of a batch's new items or none. If an earlier try saved some (`before`), those
-   * are left as they are, and so is the haul it saved them in. Gives all the batch's items.
+   * are left as they are now, edited or moved, and so is the haul it saved them in. Gives
+   * all the batch's items, and the haul the new ones went in.
    */
   async save(
     account: string,
@@ -126,8 +146,10 @@ export class Items {
     // Only what it adds counts, so trying again doesn't count twice.
     if (added.length > cap) return { refused: "cap" };
 
-    // If the haul it was first saved in is gone, so are all the items saved in it, and the
-    // new ones go in the one it's sent with.
+    if (before && added.length === 0) return this.alreadySaved(account, before);
+
+    // If the haul it was first saved in is gone, the items saved in it were deleted or moved,
+    // and the new ones go in the one it's sent with.
     const earlierHaul = before && (await this.haul(account, before.haul));
     const existing = earlierHaul ?? (await this.haul(account, chosen.id));
     let haul: Haul;
@@ -137,7 +159,7 @@ export class Items {
 
     // Saving a batch counts its haul on the place once, when the haul is made.
     let place: { before?: Place; after: Place } | undefined;
-    if (!existing && haul.itemCount > 0 && isNewHaul(chosen) && "place" in chosen) {
+    if (!existing && isNewHaul(chosen) && "place" in chosen) {
       const before = await this.place(account, chosen.place.id);
       place = { before, after: withHaul(chosen.place, before) };
     }
@@ -205,14 +227,28 @@ export class Items {
     if (itemsTaken.some(Boolean)) return { refused: "taken" };
     if (overCap) return { refused: "cap" };
 
-    const earlier = await Promise.all(
+    const all = [...(await this.earlier(account, before)), ...saved];
+    const haulPlace = place?.after ?? (await this.placeOf(account, haul));
+    return { saved: all, haul, ...(haulPlace && { place: haulPlace }) };
+  }
+
+  /**
+   * What saving a batch again gives when an earlier try saved all of it: its items as they
+   * are now, and the haul it went in, or if that's gone, the one its first item moved to.
+   */
+  private async alreadySaved(account: string, before: SavedBatch) {
+    const saved = await this.earlier(account, before);
+    const haul =
+      (await this.haul(account, before.haul)) ?? (saved[0] && (await this.haul(account, saved[0].haul)));
+    return { saved, haul, place: await this.placeOf(account, haul) };
+  }
+
+  /** The items an earlier try saved, as they are now, leaving out any deleted since. */
+  private async earlier(account: string, before: SavedBatch | undefined): Promise<Item[]> {
+    const items = await Promise.all(
       (before?.items ?? []).map(({ id }) => this.get(account, id, { consistent: true })),
     );
-    const all = [...earlier.filter((item) => item !== undefined), ...saved];
-    if (haul.itemCount <= 0) return { saved: all };
-    const haulPlace =
-      place?.after ?? (haul.place === undefined ? undefined : await this.place(account, haul.place));
-    return { saved: all, haul, ...(haulPlace && { place: haulPlace }) };
+    return items.filter((item) => item !== undefined);
   }
 
   /**
@@ -297,6 +333,11 @@ export class Items {
     return Item && toPlace(Item);
   }
 
+  /** The place a haul is at, if it has one. */
+  private async placeOf(account: string, haul: Haul | undefined): Promise<Place | undefined> {
+    return haul?.place === undefined ? undefined : this.place(account, haul.place);
+  }
+
   /**
    * The write that leaves a haul as `after`, as long as its count and place are still as
    * `before` was read. A haul with no items left is removed, and one that wasn't there is made.
@@ -325,16 +366,14 @@ export class Items {
     and?: ReturnType<typeof atSamePlace>,
   ): Writes[number] {
     const Key = { account, sk };
-    const notThere = { ConditionExpression: "attribute_not_exists(sk)" };
     const unchanged = {
       ConditionExpression: ["#count = :before", ...(and ? [and.condition] : [])].join(" AND "),
       ExpressionAttributeNames: { "#count": count, ...and?.names },
       ExpressionAttributeValues: { ":before": before, ...and?.values },
     };
     if (before === undefined) {
-      return after[count] > 0
-        ? { Put: { TableName: this.table, Item: { ...Key, ...after }, ...notThere } }
-        : { ConditionCheck: { TableName: this.table, Key, ...notThere } };
+      const notThere = { ConditionExpression: "attribute_not_exists(sk)" };
+      return { Put: { TableName: this.table, Item: { ...Key, ...after }, ...notThere } };
     }
     if (after[count] <= 0) return { Delete: { TableName: this.table, Key, ...unchanged } };
     return {
@@ -372,9 +411,10 @@ export class Items {
   }
 
   /**
-   * Deletes items that are in one haul, all or none, and says what they were, leaving out
-   * any already gone. There can be as many as `deletableTogether` puts in a group. Their
-   * batches' records note them, so saving a batch again can't bring them back.
+   * Deletes items from one haul, all or none, and says what they were, leaving out any
+   * already gone. There can be as many as `deletableTogether` puts in a group. Their
+   * batches' records note them, so saving a batch again can't bring them back. One that was
+   * moved meanwhile is deleted too, as its photos already are, and counts in its new haul.
    */
   async delete(account: string, group: Item[]): Promise<Item[]> {
     for (let tries = 1; ; tries++) {
@@ -393,14 +433,12 @@ export class Items {
         writes.push(this.recordWrite(account, id, after, batch));
       }
       // Their haul counts that many less, and goes with its last item. A place goes with its last haul.
-      const haul = await this.haul(account, items[0].haul);
-      if (haul) {
-        const after = { ...haul, itemCount: haul.itemCount - items.length };
-        writes.push(this.countWrite(account, after, haul));
-        const place =
-          after.itemCount <= 0 && haul.place !== undefined && (await this.place(account, haul.place));
-        if (place) writes.push(this.placeWrite(account, { ...place, haulCount: place.haulCount - 1 }, place));
+      const changes: HaulChange[] = [];
+      for (const [id, { length }] of Map.groupBy(items, (item) => item.haul)) {
+        const haul = await this.haul(account, id);
+        if (haul) changes.push({ before: haul, after: { ...haul, itemCount: haul.itemCount - length } });
       }
+      writes.push(...(await this.countWrites(account, changes)).writes);
       const refused = await writeTogether(this.db, writes);
       if (!refused.some(Boolean)) return items;
       // Something changed in the meantime, so look again.
@@ -409,16 +447,27 @@ export class Items {
   }
 
   /**
-   * Edits an item, as long as it's still as `before` was when the edit was checked.
-   * Says "changed" if it isn't, and nothing if the account no longer has it.
+   * Edits an item, and moves it if the edit has another haul, as long as it's still as
+   * `before` was when the edit was checked. Says "changed" if it isn't, "removed" if the
+   * haul isn't there, and nothing if the account no longer has the item.
    */
-  async edit(account: string, before: Item, edit: Edit): Promise<Item | "changed" | undefined> {
+  async edit(
+    account: string,
+    before: Item,
+    { haul: chosen, ...fields }: Edit,
+  ): Promise<Edited | "changed" | "removed" | undefined> {
     const { items, batches } = await this.withBatches(account, [before]);
     const [item] = items;
     if (!item) return undefined;
     if (item.extraPhotos.join() !== before.extraPhotos.join()) return "changed";
 
-    const edited: Item = { ...item, ...edit };
+    // It moves from the haul it's in now, which another phone may have changed.
+    const from = await this.haul(account, item.haul);
+    const move = chosen && chosen.id !== item.haul ? await this.move(account, from, chosen) : undefined;
+    if (move === "removed") return "removed";
+
+    const haul = move ? move.haul : from;
+    const edited: Item = { ...item, ...fields, haul: haul?.id ?? item.haul };
     const writes: Writes = [
       {
         Put: {
@@ -434,13 +483,58 @@ export class Items {
       const after = {
         ...batch,
         items: batch.items.map((kept) =>
-          kept.id === item.id ? { ...kept, extraPhotos: edit.extraPhotos } : kept,
+          kept.id === item.id ? { ...kept, extraPhotos: fields.extraPhotos } : kept,
         ),
       };
       writes.push(this.recordWrite(account, item.batch, after, batch));
     }
+    if (move) writes.push(...move.writes);
     const refused = await writeTogether(this.db, writes);
-    return refused.some(Boolean) ? "changed" : edited;
+    if (refused.some(Boolean)) return "changed";
+    return { item: edited, haul, place: move?.place ?? (await this.placeOf(account, haul)) };
+  }
+
+  /**
+   * The writes that count one item out of a haul and into the chosen one, which is made if
+   * it's new, and that haul as it will be. Says "removed" if it isn't there and isn't new.
+   */
+  private async move(account: string, from: Haul | undefined, chosen: HaulChoice) {
+    const existing = await this.haul(account, chosen.id);
+    let haul: Haul;
+    if (existing) haul = { ...existing, itemCount: existing.itemCount + 1 };
+    else if (isNewHaul(chosen)) haul = toSave(chosen.id, chosen, 1);
+    else return "removed";
+    const changes: HaulChange[] = [{ before: existing, after: haul }];
+    if (from) changes.push({ before: from, after: { ...from, itemCount: from.itemCount - 1 } });
+    const sent = isNewHaul(chosen) && "place" in chosen ? chosen.place : undefined;
+    const { writes, places } = await this.countWrites(account, changes, sent);
+    return { haul, writes, place: places.find(({ id }) => id === haul.place) };
+  }
+
+  /**
+   * The writes for hauls whose counts change, and for the places of any made or removed,
+   * with how those places will be. A new haul's place comes from `sent` if it isn't there.
+   */
+  private async countWrites(account: string, changes: HaulChange[], sent?: NewPlace) {
+    // A place can lose one haul and get another at once, and can only be written once.
+    const haulsAdded = new Map<string, number>();
+    for (const { before, after } of changes) {
+      const by = !before ? 1 : after.itemCount <= 0 ? -1 : 0;
+      if (after.place !== undefined) haulsAdded.set(after.place, (haulsAdded.get(after.place) ?? 0) + by);
+    }
+    const writes = changes.map(({ before, after }) => this.countWrite(account, after, before));
+    const places: Place[] = [];
+    for (const [id, by] of haulsAdded) {
+      if (by === 0) continue;
+      const before = await this.place(account, id);
+      const after = before
+        ? { ...before, haulCount: before.haulCount + by }
+        : sent?.id === id && { ...sent, haulCount: by };
+      if (!after) continue;
+      writes.push(this.placeWrite(account, after, before));
+      places.push(after);
+    }
+    return { writes, places };
   }
 
   /**

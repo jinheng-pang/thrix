@@ -195,13 +195,12 @@ final class Batch {
     /// place if that's new, are only saved with the batch.
     func makeHaul(_ origin: Haul.Origin, on date: HaulDate) {
         hasStartedHaul = true
-        let origin: Haul.Origin = if case .named(let name) = origin { .named(HaulName.toSave(name) ?? name) } else { origin }
-        haul = ChosenHaul(haul: Haul(id: UUID(), origin: origin, date: date, itemCount: 0), isNew: true)
+        haul = .made(origin, on: date)
         haulWasRemoved = false
     }
 
     /// The new haul made for it, while that's the one chosen.
-    var newHaul: Haul? { haul?.isNew == true ? haul?.haul : nil }
+    var newHaul: Haul? { haul?.newHaul }
 
     /// Saves every item, or none of them. Returns whether it worked.
     func save() async -> Bool {
