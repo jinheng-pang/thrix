@@ -19,6 +19,8 @@ struct MainView: View {
     @State private var sheetHeight: CGFloat = 0
     @State private var screenHeight: CGFloat = 0
     @State private var tabBarHeight: CGFloat = 0
+    /// The home indicator's height, under the sheet.
+    @State private var bottomInset: CGFloat = 0
 
     init(account: Account, collection: ItemCollection) {
         self.account = account
@@ -36,7 +38,9 @@ struct MainView: View {
                     onOpenHaul: { pages = [.haul($0.id)] }
                 )
                 .modifier(Shown(tab == .collection))
-                MapTab(map: thriftMap, isShown: tab == .map, sheetHeight: openSheet == nil ? 0 : sheetHeight)
+                MapTab(
+                    map: thriftMap, isShown: tab == .map,
+                    sheetHeight: openSheet == nil ? 0 : sheetHeight + bottomInset)
                     .modifier(Shown(tab == .map))
                 ProfileView(account: account)
                     .modifier(Shown(tab == .profile))
@@ -61,6 +65,10 @@ struct MainView: View {
             }
             .animation(.snappy(duration: 0.3), value: openSheet?.id)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { screenHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+            // Its place lost its last haul. Closed, so it doesn't open again if the place
+            // comes back.
+            .onChange(of: thriftMap.openPin == nil) { _, isGone in if isGone { thriftMap.close() } }
             .toolbar(.hidden)
             .navigationDestination(for: Page.self) { page in
                 switch page {
@@ -85,7 +93,7 @@ struct MainView: View {
 
     /// The Map tab's open pin, while the Map is showing.
     private var openSheet: MapPin? {
-        tab == .map ? thriftMap.sheet : nil
+        tab == .map ? thriftMap.openPin : nil
     }
 
     @ViewBuilder private var sheet: some View {
@@ -111,9 +119,14 @@ struct MainView: View {
 
     private func select(_ tapped: Tab) {
         if tapped == .collection, tab == .collection { jumpToTopCount += 1 }
-        if tapped == .map, tab == .map { thriftMap.tabTappedAgain() }
-        // Quietly takes on changes, as the haul page does. Offline, the copy stays.
-        if tapped == .map, tab != .map { Task { await collection.load() } }
+        if tapped == .map {
+            if tab == .map {
+                thriftMap.tabTappedAgain()
+            } else {
+                // Quietly takes on changes, as the haul page does. Offline, the copy stays.
+                Task { await collection.load() }
+            }
+        }
         tab = tapped
     }
 

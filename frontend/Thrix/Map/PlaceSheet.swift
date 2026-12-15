@@ -18,6 +18,15 @@ struct PlaceSheet: View {
     /// Room for the grab bar and the header, which don't scroll.
     private static let headerHeight: CGFloat = 100
 
+    /// How far above the sheet a pin's point sits, once the map has slid up for it.
+    static let pinGap: CGFloat = 24
+
+    /// How far to slide the map up, in points, so a pin whose point is at `pin` sits just
+    /// above a sheet whose top is at `sheetTop`. 0 if it's clear of it already.
+    static func slide(pinAt pin: CGFloat, sheetTop: CGFloat) -> CGFloat {
+        max(0, pin - (sheetTop - pinGap))
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Capsule()

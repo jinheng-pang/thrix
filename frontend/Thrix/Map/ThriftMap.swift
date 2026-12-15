@@ -35,21 +35,22 @@ final class ThriftMap {
     // MARK: The sheet
 
     /// The place whose pin was tapped last, while its sheet is open.
-    private var tapped: UUID?
+    private var openPlace: UUID?
 
-    /// The pin whose sheet is open, as it is now. Nil once its place has no hauls left.
-    var sheet: MapPin? {
-        guard let tapped else { return nil }
-        return pins.first { $0.id == tapped }
+    /// The pin whose sheet is open, as it is now. Nil once its place has no hauls left:
+    /// then call `close()`, so the sheet doesn't open again if the place comes back.
+    var openPin: MapPin? {
+        guard let openPlace else { return nil }
+        return pins.first { $0.id == openPlace }
     }
 
     /// Opens a place's sheet, or closes it if it's the one open.
     func tap(_ place: UUID) {
-        tapped = sheet?.id == place ? nil : place
+        openPlace = openPin?.id == place ? nil : place
     }
 
     func close() {
-        tapped = nil
+        openPlace = nil
     }
 
     // MARK: Zooming to fit
@@ -80,7 +81,7 @@ final class ThriftMap {
     var isOnline = true
 
     /// Whether to say the map can't load: offline, with pins and no sheet open.
-    var showsOfflineChip: Bool { !isOnline && sheet == nil && !pins.isEmpty }
+    var showsOfflineChip: Bool { !isOnline && openPin == nil && !pins.isEmpty }
 
     /// Follows whether the phone is online, until the connection stops saying.
     func watch(_ connection: Connection) async {

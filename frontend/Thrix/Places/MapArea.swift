@@ -14,14 +14,7 @@ struct MapArea: Equatable, Sendable {
 
     /// The area that shows every spot with room around them, or nil if there are none.
     static func fitting(_ spots: [Spot]) -> MapArea? {
-        guard let first = spots.first else { return nil }
-        var south = first.latitude, north = first.latitude, west = first.longitude, east = first.longitude
-        for spot in spots.dropFirst() {
-            south = min(south, spot.latitude)
-            north = max(north, spot.latitude)
-            west = min(west, spot.longitude)
-            east = max(east, spot.longitude)
-        }
+        guard let (south, north, west, east) = bounds(of: spots) else { return nil }
         return MapArea(
             centre: Spot(latitude: (south + north) / 2, longitude: (west + east) / 2),
             latitudeSpan: max((north - south) * margin, smallestSpan),
@@ -45,14 +38,7 @@ struct MapArea: Equatable, Sendable {
     /// in the part not covered by `covered`, such as a card over its top. Spots that are
     /// close show at least about street level. Nil if there are none.
     static func fittingPins(_ spots: [Spot], in size: CGSize, clearOf covered: EdgeInsets) -> MapArea? {
-        guard let first = spots.first, size.width > 0, size.height > 0 else { return nil }
-        var south = first.latitude, north = first.latitude, west = first.longitude, east = first.longitude
-        for spot in spots.dropFirst() {
-            south = min(south, spot.latitude)
-            north = max(north, spot.latitude)
-            west = min(west, spot.longitude)
-            east = max(east, spot.longitude)
-        }
+        guard size.width > 0, size.height > 0, let (south, north, west, east) = bounds(of: spots) else { return nil }
         let middle = Spot(latitude: (south + north) / 2, longitude: (west + east) / 2)
         // How much narrower a degree of longitude is than one of latitude, here.
         let narrowing = cos(middle.latitude * .pi / 180)
@@ -73,13 +59,17 @@ struct MapArea: Equatable, Sendable {
             longitudeSpan: longitudePerPoint * size.width)
     }
 
-    /// How far above a pin's sheet its point sits, once the map has slid up for it.
-    static let aboveSheet: CGFloat = 24
-
-    /// How far to slide the map up, in points, so a pin whose point is at `pin` sits just
-    /// above a sheet whose top is at `sheetTop`. 0 if it's clear of it already.
-    static func slide(pinAt pin: CGFloat, sheetTop: CGFloat) -> CGFloat {
-        max(0, pin - (sheetTop - aboveSheet))
+    /// The furthest south, north, west and east of the spots, or nil if there are none.
+    private static func bounds(of spots: [Spot]) -> (south: Double, north: Double, west: Double, east: Double)? {
+        guard let first = spots.first else { return nil }
+        var south = first.latitude, north = first.latitude, west = first.longitude, east = first.longitude
+        for spot in spots.dropFirst() {
+            south = min(south, spot.latitude)
+            north = max(north, spot.latitude)
+            west = min(west, spot.longitude)
+            east = max(east, spot.longitude)
+        }
+        return (south, north, west, east)
     }
 
     var region: MKCoordinateRegion {

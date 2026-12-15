@@ -7,7 +7,7 @@ import Testing
 /// map moves. MapKit and the network monitor are behind stand-ins.
 @MainActor
 struct ThriftMapTests {
-    private let store = MapStore()
+    private let store = MapBackend()
     private let folder = FileManager.default.temporaryDirectory.appending(path: "ThriftMap \(UUID().uuidString)")
     private static let today = HaulDate(year: 2026, month: 12, day: 14)
 
@@ -46,6 +46,36 @@ struct ThriftMapTests {
 
         #expect(map.pins.map(\.place) == [savers, salvos])
         #expect(map.pins.map { $0.hauls.count } == [2, 1])
+    }
+
+    @Test func aHaulWithNoItemsOnThePhoneIsntOnTheMap() async {
+        let savers = Self.place("Savers Brunswick")
+        store.add(at: Self.place("Salvos Northcote"), day: 10, items: 1)
+        // Listed, but none of its items are.
+        store.hauls.append(Haul(id: UUID(), place: savers, date: Self.today, itemCount: 2))
+        store.listsHaulsWithNoItems = true
+
+        let map = await open()
+
+        #expect(map.pins.map(\.place.name) == ["Salvos Northcote"])
+    }
+
+    @Test func aClosedSheetStaysClosedWhenItsPlaceComesBack() async throws {
+        let savers = Self.place("Savers Brunswick")
+        let haul = store.add(at: savers, day: 12, items: 1)
+        let map = await open()
+        map.tap(savers.id)
+        let last = try #require(map.collection.items(in: haul.id).first)
+        try await map.collection.delete(last)
+        // As the Map does once the open pin is gone.
+        #expect(map.openPin == nil)
+        map.close()
+
+        store.add(at: savers, day: 13, items: 1)
+        await map.collection.load()
+
+        #expect(map.pins.count == 1)
+        #expect(map.openPin == nil)
     }
 
     // MARK: The card
@@ -173,13 +203,13 @@ struct ThriftMapTests {
         store.add(at: savers, day: 12, items: 1)
         store.add(at: salvos, day: 10, items: 1)
         let map = await open()
-        #expect(map.sheet == nil)
+        #expect(map.openPin == nil)
 
         map.tap(savers.id)
-        #expect(map.sheet?.place == savers)
+        #expect(map.openPin?.place == savers)
 
         map.tap(salvos.id)
-        #expect(map.sheet?.place == salvos)
+        #expect(map.openPin?.place == salvos)
     }
 
     @Test func tappingTheSamePinAgainOrClosingClosesTheSheet() async {
@@ -189,11 +219,11 @@ struct ThriftMapTests {
 
         map.tap(savers.id)
         map.tap(savers.id)
-        #expect(map.sheet == nil)
+        #expect(map.openPin == nil)
 
         map.tap(savers.id)
         map.close()
-        #expect(map.sheet == nil)
+        #expect(map.openPin == nil)
     }
 
     @Test func theSheetClosesWhenItsPlaceLosesItsLastHaul() async throws {
@@ -206,7 +236,7 @@ struct ThriftMapTests {
         let last = try #require(map.collection.items(in: haul.id).first)
         try await map.collection.delete(last)
 
-        #expect(map.sheet == nil)
+        #expect(map.openPin == nil)
         #expect(map.pins.map(\.place.name) == ["Salvos Northcote"])
     }
 
@@ -220,8 +250,8 @@ struct ThriftMapTests {
         let gone = try #require(map.collection.items(in: older.id).first)
         try await map.collection.delete(gone)
 
-        #expect(map.sheet?.hauls.map(\.id) == [newer.id])
-        #expect(map.sheet?.header == "Brunswick · 1 haul")
+        #expect(map.openPin?.hauls.map(\.id) == [newer.id])
+        #expect(map.openPin?.header == "Brunswick · 1 haul")
     }
 
     @Test func aHaulWhosePlaceChangesMovesToTheOtherPin() async {
@@ -323,17 +353,17 @@ struct ThriftMapTests {
 
         map.tabTappedAgain()
 
-        #expect(map.sheet == nil)
+        #expect(map.openPin == nil)
         #expect(map.fitCount == 2)
     }
 
     // MARK: Sliding up for the sheet
 
     @Test func aPinUnderTheSheetSlidesUpToSitJustAboveIt() {
-        #expect(MapArea.slide(pinAt: 700, sheetTop: 500) == 700 - 500 + MapArea.aboveSheet)
-        #expect(MapArea.slide(pinAt: 500 - MapArea.aboveSheet, sheetTop: 500) == 0)
+        #expect(PlaceSheet.slide(pinAt: 700, sheetTop: 500) == 700 - 500 + PlaceSheet.pinGap)
+        #expect(PlaceSheet.slide(pinAt: 500 - PlaceSheet.pinGap, sheetTop: 500) == 0)
         // Clear of it already: the map stays where it is.
-        #expect(MapArea.slide(pinAt: 300, sheetTop: 500) == 0)
+        #expect(PlaceSheet.slide(pinAt: 300, sheetTop: 500) == 0)
     }
 
     // MARK: Offline
@@ -381,10 +411,12 @@ struct ThriftMapTests {
 
 /// Where the collection is kept on AWS, for the Map tab's tests.
 @MainActor
-final class MapStore {
+final class MapBackend {
     var items: [SavedItem] = []
     var hauls: [Haul] = []
     var isOffline = false
+    /// Lists hauls none of whose items are listed, which AWS never does.
+    var listsHaulsWithNoItems = false
     /// When the next haul's items were logged, going up with each.
     private var loggedAt = Date(timeIntervalSince1970: 1_797_000_000)
 
@@ -418,7 +450,7 @@ final class MapStore {
             items: items,
             hauls: hauls.compactMap { haul in
                 let count = items.count { $0.haul == haul.id }
-                return count == 0 ? nil : haul.with(itemCount: count)
+                return count == 0 && !listsHaulsWithNoItems ? nil : haul.with(itemCount: count)
             })
     }
 
