@@ -27,6 +27,7 @@ struct CollectionTests {
             copy: PhoneCopy(folder: folder), fullPhotos: FullPhotos(folder: cache),
             fetchItems: store.fetch, fetchItem: store.fetchOne, saveItems: store.save,
             editItem: store.edit, deleteItem: store.delete,
+            editHaul: store.editHaul, deleteHaul: store.deleteHaul,
             downloadPhoto: store.download, downloadFullPhoto: store.downloadFull,
             isSignedIn: { [store] in store.isSignedIn }, now: { [clock] in clock.now })
     }
@@ -821,6 +822,147 @@ struct CollectionTests {
         #expect(collection.state == .loaded([]))
     }
 
+    // MARK: Editing and deleting a haul
+
+    private static let depop = Haul(
+        id: UUID(), name: "Depop", date: HaulDate(year: 2026, month: 12, day: 1), itemCount: 1)
+
+    /// A collection with two items in the market's haul and one, older, in Depop's.
+    private func openWithTwoHauls() async -> (collection: ItemCollection, market: [SavedItem], depop: SavedItem) {
+        let market = [withExtraPhoto(), withExtraPhoto()], depop = saved(daysAgo: 9, haul: Self.depop)
+        store.hauls = [FakeItemStore.market, Self.depop]
+        store.items = market + [depop]
+        let collection = open()
+        await collection.load()
+        return (collection, market, depop)
+    }
+
+    @Test func showsAHaulsEditOnceItsSavedAndKeepsItForOffline() async throws {
+        let (collection, market, depop) = await openWithTwoHauls()
+        let id = FakeItemStore.market.id
+        let details = HaulDetails(origin: .place(.savers), date: HaulDate(year: 2026, month: 11, day: 30))
+
+        #expect(try await collection.editHaul(FakeItemStore.market, to: details) == .saved)
+
+        let edited = Haul(id: id, place: .savers, date: details.date, itemCount: 2)
+        #expect(collection.haul(id) == edited)
+        #expect(collection.places == [YourPlace(place: .savers, haulCount: 1)])
+        // It's older than Depop's now, so it and its items moved after it.
+        #expect(collection.recentHauls.map(\.id) == [Self.depop.id, id])
+        #expect(ids(collection)?.first == depop.id)
+        #expect(Set(ids(collection)?.dropFirst() ?? []) == Set(market.map(\.id)))
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(nextTime.haul(id) == edited)
+    }
+
+    @Test func aPlaceNoHaulUsesAfterAnEditIsDropped() async throws {
+        store.hauls = [Haul(id: FakeItemStore.market.id, place: .savers, date: FakeItemStore.market.date, itemCount: 1)]
+        store.items = [saved(daysAgo: 0)]
+        let collection = open()
+        await collection.load()
+        #expect(collection.places.map(\.place) == [.savers])
+
+        _ = try await collection.editHaul(
+            store.hauls[0], to: HaulDetails(origin: .named("Vinted"), date: FakeItemStore.market.date))
+
+        #expect(collection.places.isEmpty)
+    }
+
+    @Test func aHaulsEditWhileFetchingIsntUndone() async throws {
+        let (collection, _, _) = await openWithTwoHauls()
+        let id = FakeItemStore.market.id
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+
+        _ = try await collection.editHaul(
+            FakeItemStore.market, to: HaulDetails(origin: .named("Garage sale"), date: Self.depop.date))
+        // The fetch answers with the haul as it was before the edit.
+        await store.answerFetches()
+        await loading.value
+
+        #expect(collection.haul(id)?.name == "Garage sale")
+        #expect(collection.haul(id)?.date == Self.depop.date)
+        // A fetch that starts after it has what AWS has, such as another phone's later edit.
+        store.hauls[0] = Haul(id: id, name: "Yard sale", date: Self.depop.date, itemCount: 0)
+        await collection.load()
+        #expect(collection.haul(id)?.name == "Yard sale")
+    }
+
+    @Test func anEditOfAHaulDeletedOnAnotherPhoneTakesItOut() async throws {
+        let (collection, _, depop) = await openWithTwoHauls()
+        store.items = [depop]
+
+        let edited = try await collection.editHaul(
+            FakeItemStore.market, to: HaulDetails(origin: .named("Mine"), date: Self.depop.date))
+
+        #expect(edited == .deleted)
+        #expect(ids(collection) == [depop.id])
+        #expect(collection.hauls.map(\.id) == [Self.depop.id])
+    }
+
+    @Test func aHaulsEditThatFailsChangesNothing() async throws {
+        let (collection, _, _) = await openWithTwoHauls()
+        store.isOffline = true
+
+        await #expect(throws: URLError.self) {
+            try await collection.editHaul(
+                FakeItemStore.market, to: HaulDetails(origin: .named("Mine"), date: Self.depop.date))
+        }
+
+        #expect(collection.haul(FakeItemStore.market.id)?.name == FakeItemStore.market.name)
+    }
+
+    @Test func deletesAHaulItsItemsAndTheirPhotosFromThePhoneToo() async throws {
+        let (collection, market, depop) = await openWithTwoHauls()
+        #expect(await collection.fullPhoto(market[0].extraPhotos[0], of: Item(market[0])) != nil)
+
+        try await collection.deleteHaul(FakeItemStore.market)
+
+        #expect(ids(collection) == [depop.id])
+        #expect(collection.hauls.map(\.id) == [Self.depop.id])
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(ids(nextTime) == [depop.id])
+        #expect(await nextTime.fullPhoto(market[0].extraPhotos[0], of: Item(market[0])) == nil)
+    }
+
+    @Test func aHaulsDeleteWhileFetchingIsntUndone() async throws {
+        let (collection, _, depop) = await openWithTwoHauls()
+        // Logged into it from another phone, so this one has never seen it.
+        store.items.append(saved(daysAgo: 0))
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+
+        try await collection.deleteHaul(FakeItemStore.market)
+        await store.answerFetches()
+        await loading.value
+
+        #expect(ids(collection) == [depop.id])
+        #expect(collection.hauls.map(\.id) == [Self.depop.id])
+    }
+
+    @Test func aHaulsDeleteCutOffPartwayTakesOutTheItemsThatWent() async throws {
+        let (collection, market, depop) = await openWithTwoHauls()
+        store.deletesBeforeCutOff = 1
+        // A fetch underway has the list from before the delete, so it isn't enough.
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+
+        await #expect(throws: ItemStorage.Refusal.self) { try await collection.deleteHaul(FakeItemStore.market) }
+        await store.answerFetches()
+        await loading.value
+        for _ in 0..<1000 where ids(collection)?.count != 2 { await Task.yield() }
+
+        #expect(Set(ids(collection) ?? []) == [market[1].id, depop.id])
+        #expect(collection.haul(FakeItemStore.market.id)?.itemCount == 1)
+    }
+
     @Test func aDeleteThatFailsKeepsTheItem() async throws {
         let saved = withExtraPhoto()
         store.items = [saved]
@@ -1126,6 +1268,27 @@ private final class FakeItemStore {
     func delete(_ id: UUID) async throws {
         if isOffline { throw URLError(.notConnectedToInternet) }
         items.removeAll { $0.id == id }
+    }
+
+    /// Saves an edit of a haul, as AWS would. Nothing if the haul's gone.
+    func editHaul(_ id: UUID, to details: HaulDetails) async throws -> Haul? {
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        guard listedHauls.contains(where: { $0.id == id }) else { return nil }
+        hauls = hauls.map {
+            $0.id == id ? Haul(id: id, origin: details.origin, date: details.date, itemCount: 0) : $0
+        }
+        return listedHauls.first { $0.id == id }
+    }
+
+    /// How many of a haul's items are deleted before AWS stops answering, if it does.
+    var deletesBeforeCutOff: Int?
+
+    func deleteHaul(_ id: UUID) async throws {
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        for item in items.filter({ $0.haul == id }).prefix(deletesBeforeCutOff ?? .max) {
+            items.removeAll { $0.id == item.id }
+        }
+        if deletesBeforeCutOff != nil { throw ItemStorage.Refusal.status(503) }
     }
 
     func downloadFull(_ link: URL) async throws -> Data {

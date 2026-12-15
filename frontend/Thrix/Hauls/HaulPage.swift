@@ -9,6 +9,8 @@ struct HaulPage: View {
     /// Goes up each time an item is deleted and this page stays.
     let deletedCount: Int
     let onOpen: (Item) -> Void
+    /// Called once the haul is deleted from here.
+    let onDeleted: () -> Void
     /// Called once it's been said that the haul was deleted some other way.
     let onGone: () -> Void
 
@@ -20,6 +22,15 @@ struct HaulPage: View {
     @State private var deletedBefore: Int
     /// Whether the new item picker is open, from +.
     @State private var isAddingItems = false
+    @State private var isEditing = false
+    /// Why the edit page closed, if the haul is gone.
+    @State private var leftEditing: LeftEditing?
+    private enum LeftEditing {
+        /// Deleted on the edit page.
+        case deleted
+        /// Deleted on another phone, found and said when the edit was saved.
+        case gone
+    }
     /// Whether this page is the one on top, not under an item's page.
     @State private var isShowing = false
     /// Whether it's saying the haul was deleted.
@@ -38,12 +49,13 @@ struct HaulPage: View {
 
     init(
         collection: ItemCollection, haulID: UUID, deletedCount: Int,
-        onOpen: @escaping (Item) -> Void, onGone: @escaping () -> Void
+        onOpen: @escaping (Item) -> Void, onDeleted: @escaping () -> Void, onGone: @escaping () -> Void
     ) {
         self.collection = collection
         self.haulID = haulID
         self.deletedCount = deletedCount
         self.onOpen = onOpen
+        self.onDeleted = onDeleted
         self.onGone = onGone
         _lastSeen = State(initialValue: collection.haul(haulID).map { ($0, collection.items(in: haulID)) })
         _deletedBefore = State(initialValue: deletedCount)
@@ -91,7 +103,31 @@ struct HaulPage: View {
                     isAddingItems = false
                 })
         }
-        .alert("This haul was deleted", isPresented: $isGone) {
+        // The edit page closes before this page does, rather than both at once.
+        .fullScreenCover(
+            isPresented: $isEditing,
+            onDismiss: {
+                switch leftEditing {
+                case .deleted: onDeleted()
+                case .gone: onGone()
+                case nil: sayIfGone()
+                }
+            }
+        ) {
+            if let haul {
+                EditHaulPage(
+                    collection: collection, haul: haul,
+                    onDeleted: {
+                        leftEditing = .deleted
+                        isEditing = false
+                    },
+                    onGone: {
+                        leftEditing = .gone
+                        isEditing = false
+                    })
+            }
+        }
+        .alert("This haul was deleted.", isPresented: $isGone) {
             Button("OK", action: onGone)
         }
         .onAppear {
@@ -128,6 +164,7 @@ struct HaulPage: View {
 
     private var isGoneHere: Bool {
         collection.isLoaded && collection.haul(haulID) == nil && isShowing && !isAddingItems
+            && !isEditing && leftEditing == nil
     }
 
     private func topBar(name: String?) -> some View {
@@ -142,8 +179,7 @@ struct HaulPage: View {
                 .frame(maxWidth: .infinity)
                 .opacity(isNameUnderBar ? 1 : 0)
                 .accessibilityHidden(true)
-            // Editing a haul comes with #15.
-            Button("Edit haul") {}
+            Button("Edit haul") { isEditing = true }
                 .buttonStyle(PlainPillButtonStyle(font: .label, height: 46, border: .black.opacity(0.06)))
                 .fixedSize()
         }
@@ -218,7 +254,7 @@ struct HaulPage: View {
             .padding(.bottom, 30)
             .overlay(alignment: .top) {
                 if deletedCount > deletedBefore {
-                    DeletedToast()
+                    DeletedToast(thing: .item)
                         .fixedSize()
                         .offset(y: -62)
                         // Starts the four seconds again for another delete.
@@ -286,7 +322,7 @@ private struct TileButtonStyle: ButtonStyle {
     NavigationStack {
         HaulPage(
             collection: collection, haulID: SampleItems.hauls[0].id, deletedCount: 0,
-            onOpen: { _ in }, onGone: {})
+            onOpen: { _ in }, onDeleted: {}, onGone: {})
     }
     .task { await collection.load() }
 }

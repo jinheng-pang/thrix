@@ -37,7 +37,7 @@ struct EditItemPage: View {
     var body: some View {
         ScrollViewReader { scroller in
             VStack(spacing: 18) {
-                header
+                EditHeader(title: "Edit item", onClose: close)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         mainPhotoRow
@@ -58,8 +58,10 @@ struct EditItemPage: View {
                 if isTyping {
                     doneBar
                 } else {
-                    footer {
-                        withAnimation { scroller.scrollTo(Part.extraPhotos, anchor: .center) }
+                    EditFooter(problem: edit.nextStep.problem, thing: .item, onDelete: { isDeleting = true }) {
+                        nextButton {
+                            withAnimation { scroller.scrollTo(Part.extraPhotos, anchor: .center) }
+                        }
                     }
                 }
             }
@@ -69,38 +71,37 @@ struct EditItemPage: View {
         .disabled(edit.nextStep == .saving)
         .task { mainPhoto = await collection.photo(of: edit.item) }
         // Each sheet closes before the page does, rather than both at once.
-        .sheet(isPresented: $isDiscarding, onDismiss: { if isDiscarded { dismiss() } }) { discardSheet }
+        .sheet(isPresented: $isDiscarding, onDismiss: { if isDiscarded { dismiss() } }) {
+            DiscardSheet {
+                isDiscarded = true
+                isDiscarding = false
+            }
+        }
         .sheet(
             isPresented: $isDeleting,
             onDismiss: {
-                if isDeleted { onDeleted() } else { edit.forgetDeleteProblem() }
+                if isDeleted { onDeleted() } else { edit.deletion.forgetProblem() }
             }
         ) {
-            DeleteSheet(edit: edit, photo: mainPhoto) {
-                isDeleted = true
-                isDeleting = false
+            DeleteSheet(
+                deletion: edit.deletion, title: "Delete this item?",
+                text: "Its photos and notes will be gone for good. You can't undo this.",
+                onDeleted: {
+                    isDeleted = true
+                    isDeleting = false
+                }
+            ) {
+                PhotoOrBlank(image: mainPhoto)
+                    .frame(width: 72, height: 72)
+                    .clipShape(.rect(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white, lineWidth: 3))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 4)
+                    .padding(.bottom, 2)
             }
         }
         .alert("This item was deleted.", isPresented: $isGone) {
             Button("OK", action: onGone)
         }
-    }
-
-    private var header: some View {
-        HStack {
-            Button(action: close) { Image(systemName: "xmark") }
-                .buttonStyle(IconButtonStyle())
-                .accessibilityLabel("Cancel editing")
-            Spacer()
-        }
-        .overlay {
-            Text("Edit item")
-                .font(.title20)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     /// The main photo, which can't be changed here.
@@ -134,42 +135,6 @@ struct EditItemPage: View {
 
     // MARK: The bottom of the page
 
-    private func footer(onFix: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
-            if let problem = edit.nextStep.problem {
-                ProblemLine(text: problem)
-                    .multilineTextAlignment(.center)
-                    // Reads it out again if it changes.
-                    .id(problem)
-            }
-            HStack(spacing: 10) {
-                nextButton(onFix: onFix)
-                Button { isDeleting = true } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(Color.danger)
-                        .frame(width: 62, height: 62)
-                        .background(.white, in: .circle)
-                        .overlay(Circle().strokeBorder(Color.dangerOutline, lineWidth: 1.5))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Delete item")
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
-        .background(Color.paper)
-        .overlay(alignment: .top) {
-            LinearGradient(colors: [.paper.opacity(0), .paper], startPoint: .top, endPoint: .bottom)
-                .frame(height: 50)
-                .offset(y: -50)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
     @ViewBuilder
     private func nextButton(onFix: @escaping () -> Void) -> some View {
         let step = edit.nextStep
@@ -200,18 +165,6 @@ struct EditItemPage: View {
             .overlay(alignment: .top) { Color.outline.frame(height: 1) }
     }
 
-    private var discardSheet: some View {
-        MessageSheet(title: "Discard your changes?") {
-            Button("Discard") {
-                isDiscarded = true
-                isDiscarding = false
-            }
-            .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, color: .danger, border: .dangerOutline))
-            Button("Keep editing") { isDiscarding = false }
-                .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, border: .line))
-        }
-    }
-
     // MARK: Actions
 
     /// With no changes there's nothing to lose, so it just closes.
@@ -228,68 +181,6 @@ struct EditItemPage: View {
             case .deleted: isGone = true
             case .failed: break
             }
-        }
-    }
-}
-
-/// Asks before deleting the item for good.
-private struct DeleteSheet: View {
-    let edit: ItemEdit
-    let photo: UIImage?
-    let onDeleted: () -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var height: CGFloat = 400
-
-    var body: some View {
-        let step = edit.deleteStep
-        ScrollView {
-            VStack(spacing: 0) {
-                PhotoOrBlank(image: photo)
-                    .frame(width: 72, height: 72)
-                    .clipShape(.rect(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white, lineWidth: 3))
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 4)
-                    .accessibilityHidden(true)
-                Text("Delete this item?")
-                    .font(.manrope(22, .bold))
-                    .padding(.top, 16)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Its photos and notes will be gone for good. You can't undo this.")
-                    .font(.body15)
-                    .lineSpacing(3)
-                    .foregroundStyle(Color.muted)
-                    .frame(maxWidth: 300)
-                    .padding(.top, 8)
-                if let problem = step.problem {
-                    ProblemLine(text: problem)
-                        .padding(.top, 14)
-                        .id(problem)
-                }
-                VStack(spacing: 10) {
-                    Button(action: delete) { BusyLabel(step.label, isBusy: step == .deleting) }
-                        .buttonStyle(PlainPillButtonStyle(
-                            font: .button, height: 56, color: .danger, border: .dangerOutline))
-                    Button("Cancel") { dismiss() }
-                        .buttonStyle(PlainPillButtonStyle(font: .button, height: 56, border: .line))
-                }
-                .disabled(step == .deleting)
-                .padding(.top, 24)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.top, 34)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
-        }
-        .sheetStyle(height: height)
-        // Can't be swiped away while it's deleting.
-        .interactiveDismissDisabled(step == .deleting)
-    }
-
-    private func delete() {
-        Task {
-            if await edit.delete() { onDeleted() }
         }
     }
 }

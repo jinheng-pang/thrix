@@ -34,11 +34,10 @@ final class ItemEdit {
 
     private var isSaving = false
     private var saveProblem: SaveFailure?
-    private(set) var deleteStep = DeleteStep.ready
+    let deletion: Deletion
 
     private let steps: PhotoSteps
     private let saveEdit: @MainActor (EditToSave) async throws -> ItemCollection.Edited
-    private let deleteItem: @MainActor () async throws -> Void
 
     init(
         item: Item,
@@ -52,7 +51,7 @@ final class ItemEdit {
         notes = item.notes
         steps = PhotoSteps(load: loadPick, check: checkPhoto)
         saveEdit = save
-        deleteItem = delete
+        deletion = Deletion(of: .item, run: delete)
     }
 
     /// Whether anything is different from the item as it's saved.
@@ -119,16 +118,8 @@ final class ItemEdit {
         return .save
     }
 
-    enum Saved: Equatable {
-        case saved
-        /// It was deleted on another phone meanwhile.
-        case deleted
-        /// Nothing was saved, and the edit stays to try again.
-        case failed
-    }
-
     /// Saves all the changes, or none.
-    func save() async -> Saved {
+    func save() async -> EditSaved {
         switch nextStep {
         case .save, .saveAgain: break
         case .unchanged, .saving, .fix, .checkAgain, .checking: return .failed
@@ -154,30 +145,18 @@ final class ItemEdit {
             return .failed
         }
     }
-
-    // MARK: Deleting
-
-    /// Deletes the item for good, with any unsaved changes. Says whether it worked.
-    func delete() async -> Bool {
-        guard deleteStep != .deleting else { return false }
-        deleteStep = .deleting
-        do {
-            try await deleteItem()
-            deleteStep = .ready
-            return true
-        } catch {
-            deleteStep = .failed(SaveFailure(error))
-            return false
-        }
-    }
-
-    /// Once the sheet closes, so it starts afresh next time.
-    func forgetDeleteProblem() {
-        if case .failed = deleteStep { deleteStep = .ready }
-    }
 }
 
-/// What the button at the bottom of the edit page does.
+/// What saving an edit did.
+enum EditSaved: Equatable {
+    case saved
+    /// What's being edited was deleted on another phone meanwhile.
+    case deleted
+    /// Nothing was saved, and the edit stays to try again.
+    case failed
+}
+
+/// What the button at the bottom of Edit item does.
 enum EditStep: Equatable {
     case unchanged
     case saving
@@ -212,29 +191,6 @@ enum EditStep: Equatable {
         case .checkAgain(.down): "Couldn't check your photos."
         case .saveAgain: "Couldn't save your changes."
         case .unchanged, .saving, .fix, .checking, .save: nil
-        }
-    }
-}
-
-/// Where deleting the item has got to.
-enum DeleteStep: Equatable {
-    case ready, deleting
-    case failed(SaveFailure)
-
-    var label: String {
-        switch self {
-        case .ready: "Delete item"
-        case .deleting: "Deleting…"
-        case .failed: "Try again"
-        }
-    }
-
-    /// The line above the buttons.
-    var problem: String? {
-        switch self {
-        case .failed(.offline): "You're offline. Connect and try again."
-        case .failed: "Couldn't delete this item."
-        case .ready, .deleting: nil
         }
     }
 }

@@ -92,8 +92,11 @@ export interface Place {
 /** A place as the app sends it, in full, with a new haul. */
 export type NewPlace = Omit<Place, "haulCount">;
 
+/** What someone fills in about a haul: the day it was, and where, as a name or a place. */
+export type HaulDetails = { date: string } & ({ name: string } | { place: NewPlace });
+
 /** A haul the app made, sent with the first batch that goes into it. */
-export type NewHaul = { id: string; date: string } & ({ name: string } | { place: NewPlace });
+export type NewHaul = { id: string } & HaulDetails;
 
 /** The haul a batch goes into, as the app sends it: one already saved, or a new one. */
 export type HaulChoice = { id: string } | NewHaul;
@@ -102,11 +105,8 @@ export function isNewHaul(haul: HaulChoice): haul is NewHaul {
   return "date" in haul;
 }
 
-/**
- * The haul a batch is sent with, or what's wrong with it. A new one's name is trimmed,
- * and its date can't be later than tomorrow in UTC, which is today somewhere.
- */
-export function readHaul(body: string | undefined, now = new Date()): HaulChoice | { problem: string } {
+/** The haul a batch is sent with, or what's wrong with it. */
+export function readHaul(body: string | undefined): HaulChoice | { problem: string } {
   let haul: any;
   try {
     haul = JSON.parse(body ?? "").haul;
@@ -117,24 +117,44 @@ export function readHaul(body: string | undefined, now = new Date()): HaulChoice
     return { problem: "A batch needs a haul with an ID" };
   }
   if (haul.name === undefined && haul.place === undefined && haul.date === undefined) return { id: haul.id };
+  const details = readDetails(haul);
+  return "problem" in details ? details : { id: haul.id, ...details };
+}
 
-  if (!isDay(haul.date)) return { problem: "A new haul needs a date, such as 2026-12-14" };
-  const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+/** An edit of a haul, with all its details as they should be now, or what's wrong with it. */
+export function readHaulEdit(body: string | undefined): HaulDetails | { problem: string } {
+  let edit: any;
+  try {
+    edit = JSON.parse(body ?? "");
+  } catch {
+    return { problem: "The body isn't JSON" };
+  }
+  if (typeof edit !== "object" || edit === null) return { problem: "An edit needs a haul's details" };
+  return readDetails(edit);
+}
+
+/**
+ * A new or edited haul's details, or what's wrong with them. Its name is trimmed, and its
+ * date can't be later than tomorrow in UTC, which is today somewhere.
+ */
+function readDetails(haul: any): HaulDetails | { problem: string } {
+  if (!isDay(haul.date)) return { problem: "A haul needs a date, such as 2026-12-14" };
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   if (haul.date > tomorrow) return { problem: "A haul's date can't be in the future" };
 
   if (haul.place !== undefined) {
-    if (haul.name !== undefined) return { problem: "A new haul has a name or a place, not both" };
+    if (haul.name !== undefined) return { problem: "A haul has a name or a place, not both" };
     const place = readPlace(haul.place);
     if ("problem" in place) return place;
-    return { id: haul.id, place, date: haul.date };
+    return { place, date: haul.date };
   }
-  if (typeof haul.name !== "string") return { problem: "A new haul needs a name or a place" };
+  if (typeof haul.name !== "string") return { problem: "A haul needs a name or a place" };
   const name = readName(haul.name, "A haul's", LIMITS.haulName);
   if (typeof name !== "string") return name;
-  return { id: haul.id, name, date: haul.date };
+  return { name, date: haul.date };
 }
 
-/** A new haul's place, or what's wrong with it. Its name and area are trimmed. */
+/** A haul's place, or what's wrong with it. Its name and area are trimmed. */
 function readPlace(place: any): NewPlace | { problem: string } {
   if (typeof place !== "object" || place === null || !isId(place.id)) {
     return { problem: "A place needs an ID" };

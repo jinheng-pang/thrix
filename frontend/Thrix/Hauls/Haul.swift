@@ -44,6 +44,12 @@ struct Haul: Hashable, Identifiable, Sendable {
     }
 }
 
+/// What can change about a haul: where it's from, and the day it was got.
+struct HaulDetails: Equatable, Sendable {
+    let origin: Haul.Origin
+    let date: HaulDate
+}
+
 /// A haul as AWS and the phone copy keep it: with its place's ID, not the place itself.
 struct HaulRecord: Codable, Equatable, Sendable {
     let id: UUID
@@ -97,6 +103,20 @@ extension Haul {
     /// Such as "Camberwell · Sat 12 Dec · 3 items", or with no area if it has none.
     func summaryWithArea(today: HaulDate) -> String {
         [area, summary(today: today)].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+extension Haul.Origin {
+    /// Where a haul being made or edited is from: the place if one's picked, else the name
+    /// typed, trimmed. Nil with neither.
+    init?(place: Place?, name: String) {
+        if let place {
+            self = .place(place)
+        } else if let name = HaulName.toSave(name) {
+            self = .named(name)
+        } else {
+            return nil
+        }
     }
 }
 

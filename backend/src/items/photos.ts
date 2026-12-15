@@ -77,7 +77,7 @@ export class ItemPhotos {
   /** Deletes them for good. */
   async remove(account: string, copies: PhotoCopy[]): Promise<void> {
     if (copies.length === 0) return;
-    // A batch has at most 70 photos, well under the 1,000 S3 takes at once.
+    // S3 takes 1,000 at once. Under 100 items are deleted together, with at most 7 photos each.
     const { Errors } = await this.s3.send(
       new DeleteObjectsCommand({
         Bucket: this.bucket,

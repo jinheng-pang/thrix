@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// "Choose a place": a map, then your places and shops and markets near you, or for what's
-/// typed. It's pushed from New haul, and hands the place it picks back.
+/// typed. It's pushed from New haul or Edit haul, and hands the place it picks back.
 struct PlaceSearchPage: View {
     let search: PlaceSearch
     let onPick: (Place) -> Void

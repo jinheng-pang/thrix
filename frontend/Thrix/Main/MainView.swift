@@ -9,10 +9,12 @@ struct MainView: View {
     @State private var jumpToTopCount = 0
     @State private var pages: [Page] = []
     @State private var isLogging = false
-    /// How many items have been deleted with My collection to go back to, so "Item
-    /// deleted" shows there after each.
+    /// How many items and hauls have been deleted with a tab to go back to, so "Item
+    /// deleted" or "Haul deleted" shows there after each.
     @State private var deletedCount = 0
-    /// The same for a haul's page to go back to.
+    /// Which of them the last one was.
+    @State private var lastDeleted = Deletion.Thing.item
+    /// The same count for items with a haul's page to go back to.
     @State private var haulPageDeletedCount = 0
     @State private var thriftMap: ThriftMap
     /// How much of the screen the Map tab's pin sheet covers, and the most it can.
@@ -57,7 +59,7 @@ struct MainView: View {
             // Above the nav bar, or the Map tab's sheet if it's open.
             .overlay(alignment: .bottom) {
                 if deletedCount > 0 {
-                    DeletedToast()
+                    DeletedToast(thing: lastDeleted)
                         .padding(.bottom, openSheet == nil ? tabBarHeight + 22 : sheetHeight + 16)
                         // Starts the four seconds again for another delete.
                         .id(deletedCount)
@@ -78,6 +80,10 @@ struct MainView: View {
                     HaulPage(
                         collection: collection, haulID: haul, deletedCount: haulPageDeletedCount,
                         onOpen: { pages.append(.item($0)) },
+                        onDeleted: {
+                            pages = []
+                            say(.haul)
+                        },
                         // Back to the tab it was opened from: My collection on the Hauls
                         // view, or the Map.
                         onGone: { pages = [] })
@@ -112,9 +118,15 @@ struct MainView: View {
         let next = pages.afterDeleting { collection.haul($0) != nil }
         pages = next.pages
         switch next.toast {
-        case .collection: deletedCount += 1
+        case .collection: say(.item)
         case .haulPage: haulPageDeletedCount += 1
         }
+    }
+
+    /// Shows that one was deleted, over the tabs.
+    private func say(_ deleted: Deletion.Thing) {
+        lastDeleted = deleted
+        deletedCount += 1
     }
 
     private func select(_ tapped: Tab) {

@@ -16,6 +16,9 @@ export class FakeS3 extends S3Client {
   /** Each photo's tags, such as { unsaved: "yes" }. */
   readonly tags = new Map<string, Record<string, string>>();
 
+  /** How many more requests to delete photos work before S3 goes down. */
+  deletesLeft = Infinity;
+
   constructor() {
     super({
       region: "ap-southeast-2",
@@ -55,6 +58,8 @@ export class FakeS3 extends S3Client {
       return {};
     }
     if (command instanceof DeleteObjectsCommand) {
+      if (this.deletesLeft-- <= 0) throw new Error("S3 is down");
+      if (command.input.Delete!.Objects!.length > 1000) throw new Error("S3 takes 1,000 keys at once");
       for (const { Key } of command.input.Delete!.Objects!) {
         this.photos.delete(Key!);
         this.tags.delete(Key!);

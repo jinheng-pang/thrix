@@ -77,7 +77,9 @@ final class ItemCollection {
     /// Items edited (as they are now) or deleted (nil) from this phone, and the change's
     /// number, so a fetch that started before the change doesn't undo it.
     @ObservationIgnored private var changedHere: [UUID: (item: SavedItem?, number: Int)] = [:]
-    /// How many edits and deletes there have been.
+    /// The same for hauls edited or deleted from this phone.
+    @ObservationIgnored private var haulsChangedHere: [UUID: (haul: Haul?, number: Int)] = [:]
+    /// How many edits and deletes there have been, of items and hauls.
     @ObservationIgnored private var changeCount = 0
     /// Links to each item's photos full size, by item, and when they came from AWS.
     @ObservationIgnored private var fullSizeLinks: [UUID: (links: [UUID: URL], fetchedAt: Date)] = [:]
@@ -93,6 +95,8 @@ final class ItemCollection {
     private let saveItems: SendBatch
     private let editItem: @MainActor (UUID, EditToSave) async throws -> FetchedItem?
     private let deleteItem: @MainActor (UUID) async throws -> Void
+    private let saveHaulEdit: @MainActor (UUID, HaulDetails) async throws -> Haul?
+    private let deleteHaulOnAWS: @MainActor (UUID) async throws -> Void
     private let downloadPhoto: @MainActor (SavedItem) async throws -> Data
     private let downloadFullPhoto: @MainActor (URL) async throws -> Data
     /// Whether the account this collection belongs to is still signed in.
@@ -107,6 +111,8 @@ final class ItemCollection {
         saveItems: @escaping SendBatch,
         editItem: @escaping @MainActor (UUID, EditToSave) async throws -> FetchedItem?,
         deleteItem: @escaping @MainActor (UUID) async throws -> Void,
+        editHaul: @escaping @MainActor (UUID, HaulDetails) async throws -> Haul?,
+        deleteHaul: @escaping @MainActor (UUID) async throws -> Void,
         downloadPhoto: @escaping @MainActor (SavedItem) async throws -> Data,
         downloadFullPhoto: @escaping @MainActor (URL) async throws -> Data,
         isSignedIn: @escaping @MainActor () -> Bool,
@@ -119,6 +125,8 @@ final class ItemCollection {
         self.saveItems = saveItems
         self.editItem = editItem
         self.deleteItem = deleteItem
+        saveHaulEdit = editHaul
+        deleteHaulOnAWS = deleteHaul
         self.downloadPhoto = downloadPhoto
         self.downloadFullPhoto = downloadFullPhoto
         self.isSignedIn = isSignedIn
@@ -129,10 +137,13 @@ final class ItemCollection {
     /// load if there's nothing to show. If it's already checking, waits for that.
     func load() async {
         if let loading { return await loading.value }
-        let fetching = Task { await fetch() }
+        let fetching = Task {
+            await fetch()
+            // Before anything waiting for it goes on, so that can start another.
+            loading = nil
+        }
         loading = fetching
         await fetching.value
-        loading = nil
     }
 
     private func fetch() async {
@@ -150,7 +161,7 @@ final class ItemCollection {
             let listed = Set(fetched.items.map(\.id))
             savedHere.removeAll { listed.contains($0.id) }
             let items = withChangesHere(since: changesBefore, to: savedHere + fetched.items)
-            take(items, knowing: fetched.hauls)
+            take(items, knowing: haulsChangedHere.values.compactMap(\.haul) + fetched.hauls)
             fetchedAt = asked
         } catch {
             if saved == nil { state = .failed }
@@ -219,6 +230,11 @@ final class ItemCollection {
         hauls.first { $0.id == id }
     }
 
+    /// The same, with the photos that stand for it on its card.
+    func recentHaul(_ id: UUID) -> RecentHaul? {
+        haul(id).map { RecentHaul(haul: $0, firstItems: Array(items(in: id).prefix(RecentHaul.shownCount))) }
+    }
+
     /// One haul's items, in the collection's order.
     func items(in haulID: UUID) -> [Item] {
         items.filter { $0.haul == haulID }
@@ -245,6 +261,44 @@ final class ItemCollection {
             HaulDate(latest.loggedAt) == HaulDate(now())
         else { return nil }
         return hauls.first { $0.id == latest.haul }
+    }
+
+    /// Saves an edit of a haul and shows it. If that fails, nothing changes.
+    func editHaul(_ haul: Haul, to details: HaulDetails) async throws -> Edited {
+        let edited = try await saveHaulEdit(haul.id, details)
+        // The copy was wiped meanwhile, and must stay that way.
+        guard isSignedIn() else { return .saved }
+        guard let edited else {
+            forgetHaul(haul.id)
+            return .deleted
+        }
+        changeCount += 1
+        haulsChangedHere[haul.id] = (edited, changeCount)
+        if let saved { take(saved, knowing: [edited]) }
+        return .saved
+    }
+
+    /// Deletes a haul and all its items and their photos, on AWS and the phone, for good. If
+    /// that fails, some of its items may be gone, and the rest are kept.
+    func deleteHaul(_ haul: Haul) async throws {
+        do {
+            try await deleteHaulOnAWS(haul.id)
+        } catch {
+            Task {
+                // A list already on its way may be from before any were deleted.
+                if let loading { await loading.value }
+                await load()
+            }
+            throw error
+        }
+        guard isSignedIn() else { return }
+        forgetHaul(haul.id)
+    }
+
+    /// Takes a haul that's gone from AWS out of the collection, with all its items.
+    private func forgetHaul(_ id: UUID) {
+        forget(Set((savedHere + (saved ?? [])).filter { $0.haul == id }.map(\.id)))
+        haulsChangedHere[id] = (nil, changeCount)
     }
 
     /// What's shown: newest haul date first, then newest logged, then in the order picked.
@@ -329,7 +383,7 @@ final class ItemCollection {
         }
 
         guard let fetched else {
-            forget(id)
+            forget([id])
             return .deleted
         }
         fullSizeLinks[id] = (fetched.fullSize, asked)
@@ -365,7 +419,7 @@ final class ItemCollection {
         // The copy was wiped meanwhile, and must stay that way.
         guard isSignedIn() else { return .saved }
         guard let fetched else {
-            forget(item.id)
+            forget([item.id])
             return .deleted
         }
         let before = self.item(item.id) ?? item
@@ -384,26 +438,32 @@ final class ItemCollection {
     func delete(_ item: Item) async throws {
         try await deleteItem(item.id)
         guard isSignedIn() else { return }
-        forget(item.id)
+        forget([item.id])
     }
 
-    /// Takes an item that's gone from AWS out of the collection, and lets go of its photos.
-    private func forget(_ id: UUID) {
+    /// Takes items that are gone from AWS out of the collection, and lets go of their photos.
+    private func forget(_ ids: Set<UUID>) {
         changeCount += 1
-        changedHere[id] = (nil, changeCount)
-        savedHere.removeAll { $0.id == id }
-        fullSizeLinks[id] = nil
-        if let saved, let gone = saved.first(where: { $0.id == id }) {
-            fullPhotos.remove([gone.mainPhoto] + gone.extraPhotos)
-            take(saved.filter { $0.id != id })
+        for id in ids {
+            changedHere[id] = (nil, changeCount)
+            fullSizeLinks[id] = nil
         }
+        savedHere.removeAll { ids.contains($0.id) }
+        guard let saved else { return }
+        let gone = saved.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        fullPhotos.remove(gone.flatMap { [$0.mainPhoto] + $0.extraPhotos })
+        take(saved.filter { !ids.contains($0.id) })
     }
 
     /// The fetched items, with the edits and deletes made from this phone after the fetch
-    /// started. Those made before it, AWS has already.
+    /// started. Those made before it, AWS has already. A haul deleted here takes items this
+    /// phone never saw with it.
     private func withChangesHere(since number: Int, to fetched: [SavedItem]) -> [SavedItem] {
         changedHere = changedHere.filter { $0.value.number > number }
+        haulsChangedHere = haulsChangedHere.filter { $0.value.number > number }
         return fetched.compactMap { item in
+            if let change = haulsChangedHere[item.haul], change.haul == nil { return nil }
             guard let change = changedHere[item.id] else { return item }
             return change.item
         }
@@ -495,6 +555,7 @@ final class ItemCollection {
         return ItemCollection(
             copy: .live, fullPhotos: .live, fetchItems: storage.collection, fetchItem: storage.item,
             saveItems: save, editItem: storage.edit, deleteItem: storage.delete,
+            editHaul: storage.editHaul, deleteHaul: storage.deleteHaul,
             downloadPhoto: storage.smallPhoto,
             downloadFullPhoto: storage.fullPhoto, isSignedIn: { session.account == account })
     }

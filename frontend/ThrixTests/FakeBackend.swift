@@ -88,6 +88,15 @@ final class FakeBackend {
             deleteItem(path[1])
             return respond(to: request, 204, [:])
         }
+        if method == "PUT", path.count == 2, path[0] == "hauls" {
+            return respond(to: request, editHaul(path[1], edit(in: request)))
+        }
+        if method == "DELETE", path.count == 2, path[0] == "hauls" {
+            for item in batches.values.joined() where item["haul"] as? String == path[1] {
+                deleteItem(item["id"] as? String ?? "")
+            }
+            return respond(to: request, 204, [:])
+        }
         if method == "POST", let batch, path.count == 4, path[3] == "uploads" {
             return respond(to: request, uploads(batch, items(in: request)))
         }
@@ -264,6 +273,26 @@ final class FakeBackend {
         batches[batch]![position]["extraPhotos"] = extras
         batches[batch]![position]["notes"] = edit["notes"] ?? ""
         return item(id)
+    }
+
+    /// The details sent with each edit of a haul, in order.
+    private(set) var sentHaulEdits: [[String: Any]] = []
+
+    private func editHaul(_ id: String, _ edit: [String: Any]) -> (Int, [String: Any]) {
+        sentHaulEdits.append(edit)
+        guard haulCount(id) > 0 else { return (404, ["error": "Not found"]) }
+        let left = haulDetails[id]?["place"] as? String
+        var details: [String: Any] = ["id": id, "date": edit["date"] ?? ""]
+        let place = edit["place"] as? [String: Any]
+        if let place, let placeID = place["id"] as? String {
+            if placeHaulCount(placeID) == 0 { placeDetails[placeID] = place }
+            details["place"] = placeID
+        } else {
+            details["name"] = edit["name"]
+        }
+        haulDetails[id] = details
+        let places = Set([left, details["place"] as? String].compactMap(\.self))
+        return (200, ["haul": listedHaul(id), "places": places.map(listedPlace)])
     }
 
     /// Deletes an item and its photos. One that isn't there counts as done.

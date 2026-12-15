@@ -13,9 +13,6 @@ struct NewHaulPage: View {
     /// Kept while a place is picked, so it comes back if the place is taken off.
     @State private var name = ""
     @State private var date = HaulDate(.now)
-    @State private var isPickingDate = false
-    @State private var search: PlaceSearch?
-    @State private var isSearching = false
     @FocusState private var isTyping: Bool
     private let today = HaulDate(.now)
 
@@ -24,9 +21,11 @@ struct NewHaulPage: View {
             VStack(spacing: 14) {
                 header
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        whereFields
-                        dateField
+                    HaulFields(
+                        place: $place, name: $name, date: $date, places: places, today: today,
+                        isTyping: $isTyping
+                    ) {
+                        Text("The haul takes the place's name.")
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
@@ -37,13 +36,7 @@ struct NewHaulPage: View {
             .background(Color.paper)
             .foregroundStyle(Color.ink)
             .toolbar(.hidden)
-            .navigationDestination(isPresented: $isSearching) {
-                if let search {
-                    PlaceSearchPage(search: search) { place = $0 }
-                }
-            }
         }
-        .sheet(isPresented: $isPickingDate) { HaulDateSheet(date: $date, today: today) }
     }
 
     private var header: some View {
@@ -60,140 +53,7 @@ struct NewHaulPage: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
-    // MARK: Where
-
-    /// A place, or a name if there's no place.
-    private var whereFields: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FieldHeading("Where")
-            if let place {
-                pickedPlace(place)
-                Text("The haul takes the place's name.")
-                    .font(.manrope(13, .regular))
-                    .foregroundStyle(Color.muted)
-            } else {
-                Button(action: choosePlace) {
-                    PickCard(systemImage: "mappin", isDashed: true) {
-                        HaulLines(name: "Choose a place", detail: "A shop, market or op shop")
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choose a place")
-                .accessibilityHint("A shop, market or op shop")
-                orLine.padding(.vertical, 4)
-                nameField
-            }
-        }
-    }
-
-    /// The place picked, which opens place search again to pick another, and ✕ to take it off.
-    private func pickedPlace(_ place: Place) -> some View {
-        HStack(spacing: 12) {
-            Button(action: choosePlace) {
-                HStack(spacing: 12) {
-                    Circle()
-                        .fill(Color.well)
-                        .frame(width: 34, height: 34)
-                        .overlay { Image(systemName: "mappin").font(.system(size: 15, weight: .semibold)) }
-                    HaulLines(name: place.name, detail: place.area)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Place: \(place.name)")
-            .accessibilityHint("Changes the place")
-            Button {
-                self.place = nil
-            } label: {
-                Circle()
-                    .fill(Color.well)
-                    .frame(width: 28, height: 28)
-                    .overlay { Image(systemName: "xmark").font(.system(size: 11, weight: .heavy)) }
-                    .frame(width: 44, height: 44)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, -8)
-            .accessibilityLabel("Remove place")
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 10)
-        .frame(minHeight: 58)
-        .background(.white, in: .rect(cornerRadius: 20))
-        .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.black.opacity(0.05)) }
-    }
-
-    private var orLine: some View {
-        HStack(spacing: 12) {
-            Color.off.frame(height: 1)
-            Text("or").font(.manrope(13, .semibold)).foregroundStyle(Color.muted)
-            Color.off.frame(height: 1)
-        }
-        .accessibilityHidden(true)
-    }
-
-    private var nameField: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                FieldHeading("Name")
-                Spacer()
-                Text("If there's no place").font(.manrope(12, .medium)).foregroundStyle(Color.muted)
-            }
-            TextField(
-                "Name", text: $name,
-                prompt: Text("e.g. Vinted, Gift from Mum").foregroundStyle(Color.muted)
-            )
-            .font(.body15)
-            .focused($isTyping)
-            .submitLabel(.done)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 56)
-            .background(.white, in: .rect(cornerRadius: 20))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20)
-                    .strokeBorder(isTyping ? Color.ink : .line, lineWidth: 1.5)
-            }
-            .contentShape(.rect)
-            .onTapGesture { isTyping = true }
-            // Not as they change: the box would keep showing what was cut.
-            .onChange(of: name) { old, new in
-                let cut = HaulName.cut(new, was: old)
-                if cut != new { name = cut }
-            }
-        }
-    }
-
-    private func choosePlace() {
-        isTyping = false
-        search = PlaceSearch(places: places, location: .live, mapSearch: .live)
-        isSearching = true
-    }
-
-    // MARK: When
-
-    private var dateField: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FieldHeading("Haul date")
-            Button {
-                isTyping = false
-                isPickingDate = true
-            } label: {
-                PickCard(systemImage: "calendar") {
-                    HaulLines(name: date.label(today: today), detail: date.detail(today: today))
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Haul date: \(date.label(today: today))")
-            .accessibilityHint("Changes the date")
-        }
-    }
-
-    /// Where the haul is from: the place if one's picked, else the name typed.
-    private var origin: Haul.Origin? {
-        if let place { return .place(place) }
-        return HaulName.toSave(name).map { .named($0) }
-    }
+    private var origin: Haul.Origin? { Haul.Origin(place: place, name: name) }
 
     private var footer: some View {
         Button("Create haul") {
