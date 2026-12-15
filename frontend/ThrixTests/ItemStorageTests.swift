@@ -393,4 +393,63 @@ struct ItemStorageTests {
         }
         await #expect(throws: URLError.self) { try await storage.delete(batch.items[0].id) }
     }
+
+    // MARK: Editing and deleting a haul
+
+    @Test func renamesAHaulAndChangesItsDate() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let id = batch.haul.haul.id
+        let date = HaulDate(year: 2026, month: 12, day: 10)
+
+        let edited = try await storage.editHaul(id, to: HaulDetails(origin: .named("Depop"), date: date))
+
+        #expect(edited == Haul(id: id, name: "Depop", date: date, itemCount: 2))
+        #expect(try await storage.collection().hauls == [edited])
+        let sent = try #require(phone.api.sentHaulEdits.first)
+        #expect(Set(sent.keys) == ["name", "date"])
+        #expect(sent["date"] as? String == "2026-12-10")
+    }
+
+    @Test func movesAHaulToAPlaceSentInFull() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let haul = batch.haul.haul
+
+        let edited = try await storage.editHaul(haul.id, to: HaulDetails(origin: .place(.savers), date: haul.date))
+
+        #expect(edited == Haul(id: haul.id, place: .savers, date: haul.date, itemCount: 2))
+        let sent = try #require(phone.api.sentHaulEdits.first)
+        #expect(Set(sent.keys) == ["place", "date"])
+        let place = try #require(sent["place"] as? [String: Any])
+        #expect(Set(place.keys) == ["id", "name", "latitude", "longitude", "area", "source", "appleId"])
+    }
+
+    @Test func anEditOfAHaulDeletedElsewhereIsNothing() async throws {
+        let details = HaulDetails(origin: .named("Depop"), date: HaulDate(year: 2026, month: 12, day: 10))
+
+        #expect(try await storage.editHaul(UUID(), to: details) == nil)
+    }
+
+    @Test func deletesAHaulAndItsItems() async throws {
+        let batch = try coatAndScarf(), kept = try coatAndScarf(into: .new(named: "Depop"))
+        try await storage.save(batch) { _, _ in }
+        try await storage.save(kept) { _, _ in }
+
+        try await storage.deleteHaul(batch.haul.haul.id)
+
+        let collection = try await storage.collection()
+        #expect(collection.hauls.map(\.id) == [kept.haul.haul.id])
+        #expect(Set(collection.items.map(\.id)) == Set(kept.items.map(\.id)))
+        // Deleting it again counts as done.
+        try await storage.deleteHaul(batch.haul.haul.id)
+    }
+
+    @Test func saysWhenAHaulCantBeEditedOrDeleted() async throws {
+        phone.api.offline = true
+        let details = HaulDetails(origin: .named("Depop"), date: HaulDate(year: 2026, month: 12, day: 10))
+
+        await #expect(throws: URLError.self) { try await storage.editHaul(UUID(), to: details) }
+        await #expect(throws: URLError.self) { try await storage.deleteHaul(UUID()) }
+    }
 }

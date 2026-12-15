@@ -183,7 +183,7 @@ struct EditItemTests {
     @Test func deletesTheItem() async {
         edit.notes = "Unsaved, and goes with it"
 
-        #expect(await edit.delete())
+        #expect(await edit.deletion.delete())
 
         #expect(store.deletes == 1)
         #expect(store.saved.isEmpty)
@@ -192,37 +192,37 @@ struct EditItemTests {
     @Test func aFailedDeleteSaysSoAndCanBeTriedAgain() async {
         store.failure = URLError(.notConnectedToInternet)
 
-        #expect(await edit.delete() == false)
-        #expect(edit.deleteStep == .failed(.offline))
-        #expect(edit.deleteStep.label == "Try again")
-        #expect(edit.deleteStep.problem == "You're offline. Connect and try again.")
+        #expect(await edit.deletion.delete() == false)
+        #expect(edit.deletion.step == .failed(.offline))
+        #expect(edit.deletion.label == "Try again")
+        #expect(edit.deletion.problem == "You're offline. Connect and try again.")
 
         store.failure = ItemStorage.Refusal.status(502)
-        #expect(await edit.delete() == false)
-        #expect(edit.deleteStep.problem == "Couldn't delete this item.")
+        #expect(await edit.deletion.delete() == false)
+        #expect(edit.deletion.problem == "Couldn't delete this item.")
 
         store.failure = nil
-        #expect(await edit.delete())
+        #expect(await edit.deletion.delete())
     }
 
     @Test func aFailedDeleteIsForgottenOnceTheSheetCloses() async {
         store.failure = URLError(.notConnectedToInternet)
-        _ = await edit.delete()
+        _ = await edit.deletion.delete()
 
-        edit.forgetDeleteProblem()
+        edit.deletion.forgetProblem()
 
-        #expect(edit.deleteStep == .ready)
-        #expect(edit.deleteStep.problem == nil)
+        #expect(edit.deletion.step == .ready)
+        #expect(edit.deletion.problem == nil)
     }
 
     @Test func isBusyWhileDeleting() async {
         store.holdsAnswers = true
-        #expect(edit.deleteStep == .ready)
-        #expect(edit.deleteStep.label == "Delete item")
+        #expect(edit.deletion.step == .ready)
+        #expect(edit.deletion.label == "Delete item")
 
-        let deleting = Task { await edit.delete() }
+        let deleting = Task { await edit.deletion.delete() }
         await store.waitForCall()
-        #expect(edit.deleteStep == .deleting)
+        #expect(edit.deletion.step == .deleting)
 
         store.answer(with: .success(.saved))
         #expect(await deleting.value)

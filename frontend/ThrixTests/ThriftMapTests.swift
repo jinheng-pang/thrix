@@ -18,7 +18,7 @@ struct ThriftMapTests {
             fullPhotos: FullPhotos(folder: folder.appending(path: "Full")),
             fetchItems: store.fetch, fetchItem: { _ in nil },
             saveItems: { _, _ in throw NotBuiltYet() }, editItem: { _, _ in nil },
-            deleteItem: store.delete,
+            deleteItem: store.delete, editHaul: { _, _ in nil }, deleteHaul: { _ in },
             downloadPhoto: { _ in throw NotBuiltYet() }, downloadFullPhoto: { _ in throw NotBuiltYet() },
             isSignedIn: { true }, now: { Date(timeIntervalSince1970: 1_797_250_000) })
         await collection.load()

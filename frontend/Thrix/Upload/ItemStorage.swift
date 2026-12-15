@@ -139,6 +139,31 @@ struct ItemStorage {
         try check(reply, expecting: [204])
     }
 
+    /// Saves an edit of a haul, all of it or none, and gives the haul as it is now. The last
+    /// edit saved wins. Nil if the haul isn't in the account's collection, as when it was
+    /// deleted on another phone. Throws `URLError` offline.
+    func editHaul(_ id: UUID, to details: HaulDetails) async throws -> Haul? {
+        let reply = try await backend.call("PUT", "/hauls/\(id.text)", json: HaulEditBody(details))
+        if isGone(reply) { return nil }
+        try check(reply, expecting: [200])
+        struct Edited: Decodable {
+            let haul: HaulRecord
+            /// The places it left and went to, as AWS keeps them.
+            let places: [Place]
+        }
+        let edited = try JSONDecoder().decode(Edited.self, from: reply.data)
+        return edited.haul.haul(places: edited.places)
+            ?? Haul(id: id, origin: details.origin, date: details.date, itemCount: edited.haul.itemCount)
+    }
+
+    /// Deletes a haul, all its items and all their photos, for good. One that's already gone
+    /// counts as deleted. If this fails, some of its items may be gone, and trying again
+    /// carries on. Throws `URLError` offline.
+    func deleteHaul(_ id: UUID) async throws {
+        let reply = try await backend.call("DELETE", "/hauls/\(id.text)")
+        try check(reply, expecting: [204])
+    }
+
     /// Downloads a photo full size, by a link `item(_:)` gave. Throws
     /// `Refusal.status(403)` once the link has run out.
     func fullPhoto(at link: URL) async throws -> Data {
@@ -427,6 +452,22 @@ private struct SaveBody: Encodable {
                 id: item.id.text, mainPhoto: item.mainPhoto.id.text,
                 extraPhotos: item.extraPhotos.map(\.id.text), notes: item.notes)
         }
+    }
+}
+
+/// An edit of a haul as the backend reads it: all its details, with its place in full, so one
+/// that's been removed meanwhile is brought back.
+private struct HaulEditBody: Encodable {
+    let name: String?
+    let place: SaveBody.PlaceBody?
+    let date: HaulDate
+
+    init(_ details: HaulDetails) {
+        switch details.origin {
+        case .named(let name): (self.name, place) = (name, nil)
+        case .place(let place): (name, self.place) = (nil, SaveBody.PlaceBody(place))
+        }
+        date = details.date
     }
 }
 

@@ -323,6 +323,7 @@ extension ItemCollection {
             fetchItem: { _ in throw LoadingError() },
             saveItems: { batch, _ in BatchSaved(loggedAt: .now, haul: batch.haul.haul) },
             editItem: { _, _ in throw LoadingError() }, deleteItem: { _ in throw LoadingError() },
+            editHaul: { _, _ in throw LoadingError() }, deleteHaul: { _ in throw LoadingError() },
             downloadPhoto: { _ in throw LoadingError() }, downloadFullPhoto: { _ in throw LoadingError() },
             isSignedIn: { true })
     }
