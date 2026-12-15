@@ -156,7 +156,7 @@ enum EditSaved: Equatable {
     case failed
 }
 
-/// What the button at the bottom of the edit page does.
+/// What the button at the bottom of Edit item does.
 enum EditStep: Equatable {
     case unchanged
     case saving

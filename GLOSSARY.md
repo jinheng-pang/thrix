@@ -34,7 +34,7 @@ _Avoid_: Validation, scan
 
 **Prettify**:
 To have AI clean up the background and light of a **main photo** while leaving the garment itself unchanged. The result is the **prettified photo**.
-_Avoid_: Enhance, clean up, edit (which means changing an **item**)
+_Avoid_: Enhance, clean up, edit (which means changing an **item** or a **haul**)
 
 **Original**:
 The **main photo** before it was **prettified**, always kept alongside any **prettified photo**.

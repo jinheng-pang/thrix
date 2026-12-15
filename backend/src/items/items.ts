@@ -133,18 +133,13 @@ export class Items {
     let haul: Haul;
     if (existing) haul = { ...existing, itemCount: existing.itemCount + added.length };
     else if (!isNewHaul(chosen)) return { refused: "removed" };
-    else if ("place" in chosen)
-      haul = { id: chosen.id, place: chosen.place.id, date: chosen.date, itemCount: added.length };
-    else haul = { id: chosen.id, name: chosen.name, date: chosen.date, itemCount: added.length };
+    else haul = toSave(chosen.id, chosen, added.length);
 
-    // A haul counts on its place once, when it's made.
+    // Saving a batch counts its haul on the place once, when the haul is made.
     let place: { before?: Place; after: Place } | undefined;
     if (!existing && haul.itemCount > 0 && isNewHaul(chosen) && "place" in chosen) {
       const before = await this.place(account, chosen.place.id);
-      place = {
-        before,
-        after: withHaul(chosen.place, before),
-      };
+      place = { before, after: withHaul(chosen.place, before) };
     }
 
     const loggedAt = before?.loggedAt ?? new Date().toISOString();
@@ -237,10 +232,7 @@ export class Items {
         before.place === undefined ? undefined : this.place(account, before.place),
         picked && this.place(account, picked.id),
       ]);
-      const haul: Haul =
-        "place" in edit
-          ? { id, place: edit.place.id, date: edit.date, itemCount: before.itemCount }
-          : { id, name: edit.name, date: edit.date, itemCount: before.itemCount };
+      const haul = toSave(id, edit, before.itemCount);
 
       let places = from ? [from] : [];
       const counts: Writes = [];
@@ -252,7 +244,11 @@ export class Items {
         places = [left, joined].filter((place) => place !== undefined);
       }
       const refused = await writeTogether(this.db, [this.detailsWrite(account, haul, before), ...counts]);
-      if (!refused.some(Boolean)) return { haul, places };
+      if (!refused.some(Boolean)) {
+        // A batch may have been saved into it since it was read, or its last item deleted.
+        const now = await this.haul(account, id);
+        return now && { haul: { ...haul, itemCount: now.itemCount }, places };
+      }
       // The haul or a place's count changed in the meantime, so look again.
       if (tries === 10) throw new Error("The haul kept changing while it was edited");
     }
@@ -541,6 +537,14 @@ function toItem({ account, sk, ...item }: Record<string, unknown>): Item {
 
 function toHaul({ id, name, place, date, itemCount }: Record<string, unknown>): Haul {
   return { id, ...(place === undefined ? { name } : { place }), date, itemCount } as Haul;
+}
+
+/** A haul with these details, with its place's ID rather than the place itself. */
+function toSave(id: string, details: HaulDetails, itemCount: number): Haul {
+  const { date } = details;
+  return "place" in details
+    ? { id, place: details.place.id, date, itemCount }
+    : { id, name: details.name, date, itemCount };
 }
 
 function toPlace({ account, sk, ...place }: Record<string, unknown>): Place {
