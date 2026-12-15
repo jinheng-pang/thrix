@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The collection's Hauls view: a card for each haul, newest first, under month headings.
-/// It pinches between three sizes.
+/// It pinches between three sizes: the cards follow the fingers, and the size changes as soon
+/// as the pinch goes far enough.
 struct HaulList<Chrome: View>: View {
     let hauls: [RecentHaul]
     let today: HaulDate
@@ -29,6 +30,13 @@ struct HaulList<Chrome: View>: View {
     @State private var pinched: PinchedHaul?
     /// The haul to bring back under the fingers, once the new size is laid out.
     @State private var keeping: PinchedHaul?
+    /// The pinch's scale when the size last changed, so the next change is measured from there.
+    @State private var pinchBase: CGFloat = 1
+    /// How much bigger the cards are drawn while pinching, and the point they grow from.
+    @State private var pinchScale: CGFloat = 1
+    @State private var pinchAnchor = UnitPoint.center
+    /// Whether the last change showed more hauls, so the new size settles in the same direction.
+    @State private var zoomedFurther = true
 
     /// Where the cards are measured from: the list's own frame, which doesn't scroll.
     private static var space: String { "HaulList" }
@@ -53,19 +61,14 @@ struct HaulList<Chrome: View>: View {
                             cards(cover: safe.top + topCover)
                                 .padding(.top, safe.top + top)
                                 .padding(.bottom, safe.bottom + 14)
-                                .keyframeAnimator(initialValue: 1.0, trigger: zoom) { cards, opacity in
-                                    cards.opacity(opacity)
-                                } keyframes: { _ in
-                                    // The new size fades in, rather than blending from the old one.
-                                    KeyframeTrack {
-                                        MoveKeyframe(reduceMotion ? 1.0 : 0.0)
-                                        CubicKeyframe(1.0, duration: reduceMotion ? 0 : 0.25)
-                                    }
-                                }
                         }
                     }
                     .coordinateSpace(.named(Self.space))
-                    .simultaneousGesture(pinchGesture(height: height))
+                    .scrollDisabled(pinched != nil)
+                    .modifier(SettleIn(
+                        zoom: zoom, further: zoomedFurther, anchor: pinchAnchor, reduceMotion: reduceMotion))
+                    .scaleEffect(pinchScale, anchor: pinchAnchor)
+                    .simultaneousGesture(pinchGesture(size: CGSize(width: screen.size.width, height: height)))
                     .ignoresSafeArea()
                     .onChange(of: jumpToTopCount) {
                         withAnimation(reduceMotion ? nil : .default) {
@@ -78,7 +81,7 @@ struct HaulList<Chrome: View>: View {
                         self.keeping = nil
                     }
                     .onChange(of: isPinching) {
-                        if !isPinching { pinched = nil }
+                        if !isPinching { endPinch() }
                     }
                 }
                 chrome(scrolled, topHaul.map { HaulMonth(containing: $0.haul.date).title })
@@ -139,32 +142,92 @@ struct HaulList<Chrome: View>: View {
 
     // MARK: Zooming
 
-    /// Pinching in or out, which changes the size when the fingers lift.
-    private func pinchGesture(height: CGFloat) -> some Gesture {
+    /// Pinching in or out. The cards follow the fingers, and the size changes as soon as the
+    /// pinch goes far enough, so one pinch can go through more than one size.
+    private func pinchGesture(size: CGSize) -> some Gesture {
         MagnifyGesture()
             .updating($isPinching) { _, isPinching, _ in isPinching = true }
             .onChanged { value in
-                // Two fingers also scroll the list, so hold on to what they first came down on.
-                guard pinched == nil,
-                      let id = frames.haul(at: value.startLocation, in: hauls)
-                else { return }
-                let fingers = min(0.9, max(0.1, value.startLocation.y / max(1, height)))
-                pinched = PinchedHaul(id: id, anchor: UnitPoint(x: 0.5, y: fingers))
-            }
-            .onEnded { value in
-                let next = zoom.pinched(value.magnification)
-                if next != zoom { zoom(to: next) }
-                pinched = nil
+                if pinched == nil { startPinch(at: value.startLocation, size: size) }
+                follow(value.magnification)
             }
     }
 
-    /// Snaps to another size, keeping the pinched haul where the fingers were.
+    /// Holds on to what the fingers came down on, and where, so the cards grow from there.
+    private func startPinch(at fingers: CGPoint, size: CGSize) {
+        guard let id = frames.haul(at: fingers, in: hauls) else { return }
+        let down = min(0.9, max(0.1, fingers.y / max(1, size.height)))
+        pinched = PinchedHaul(id: id, anchor: UnitPoint(x: 0.5, y: down))
+        pinchBase = 1
+        pinchAnchor = UnitPoint(
+            x: min(1, max(0, fingers.x / max(1, size.width))),
+            y: min(1, max(0, fingers.y / max(1, size.height))))
+    }
+
+    /// Grows or shrinks the cards with the fingers, or changes the size once they've gone far enough.
+    private func follow(_ magnification: CGFloat) {
+        guard pinched != nil else { return }
+        let scale = magnification / pinchBase
+        let next = zoom.pinched(scale)
+        guard next != zoom else {
+            pinchScale = zoom.shownScale(scale)
+            return
+        }
+        pinchBase = magnification
+        pinchScale = 1
+        zoom(to: next)
+    }
+
+    /// Lets the cards spring back to their size.
+    private func endPinch() {
+        pinched = nil
+        pinchBase = 1
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { pinchScale = 1 }
+    }
+
+    /// Changes to another size, keeping the pinched haul where the fingers were.
     private func zoom(to next: HaulZoom) {
         // The cards are laid out afresh, so what was known about them no longer holds.
         passedTop = [:]
         frames.byID = [:]
         keeping = pinched
+        zoomedFurther = next.rawValue > zoom.rawValue
         zoom = next
+    }
+}
+
+/// Brings in a new size: it fades in, and finishes growing or shrinking the way the fingers
+/// were going, so it carries on from the pinch rather than popping in.
+private struct SettleIn: ViewModifier {
+    let zoom: HaulZoom
+    /// Whether the new size shows more hauls, so its cards start a little bigger and shrink.
+    let further: Bool
+    let anchor: UnitPoint
+    let reduceMotion: Bool
+
+    private struct Look {
+        var opacity: CGFloat = 1
+        var scale: CGFloat = 1
+    }
+
+    func body(content: Content) -> some View {
+        let anchor = anchor
+        let start = Look(opacity: reduceMotion ? 1 : 0.3, scale: reduceMotion ? 1 : further ? 1.08 : 0.93)
+        let duration: TimeInterval = reduceMotion ? 0 : 0.3
+        return content.keyframeAnimator(initialValue: Look(), trigger: zoom) { list, look in
+            list
+                .opacity(look.opacity)
+                .scaleEffect(look.scale, anchor: anchor)
+        } keyframes: { _ in
+            KeyframeTrack(\.opacity) {
+                MoveKeyframe(start.opacity)
+                CubicKeyframe(1, duration: duration * 0.7)
+            }
+            KeyframeTrack(\.scale) {
+                MoveKeyframe(start.scale)
+                SpringKeyframe(1, duration: duration, spring: .smooth)
+            }
+        }
     }
 }
 

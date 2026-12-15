@@ -1,7 +1,8 @@
 import CoreGraphics
 
 /// How big the Hauls view's cards are. Pinching in shows more hauls; pinching out goes back.
-/// It snaps from one size to the next, rather than blending as the Items grid does.
+/// The cards grow or shrink with the fingers, then switch to the next size as soon as the
+/// pinch goes far enough, without waiting for the fingers to lift.
 enum HaulZoom: Int, CaseIterable {
     /// One haul per row, with a mosaic of its first photos. The default.
     case mosaic = 1
@@ -23,6 +24,15 @@ enum HaulZoom: Int, CaseIterable {
         if scale < 1 / Self.threshold { return further ?? self }
         if scale > Self.threshold { return closer ?? self }
         return self
+    }
+
+    /// How much bigger to draw the cards while the fingers pinch by this scale, before the size
+    /// changes. They follow the fingers part of the way, and only stretch a little at either end.
+    func shownScale(_ scale: CGFloat) -> CGFloat {
+        let stretch = scale - 1
+        let hasNext = stretch < 0 ? further != nil : closer != nil
+        if hasNext { return 1 + stretch / 2 }
+        return 1 + 0.1 * stretch / (1 + abs(stretch))
     }
 
     /// The items whose photos a haul's card shows at this size: the mosaic shows its first
