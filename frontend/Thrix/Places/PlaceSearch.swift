@@ -21,13 +21,21 @@ final class PlaceSearch {
     private(set) var text = ""
     private(set) var access = LocationAccess.notAsked
     /// Where the phone is, while location is on and it can tell.
-    private var here: Spot?
+    private(set) var here: Spot?
     /// What Near you found, once it's searched.
     private var nearby: Found?
     /// What On the map found for what's typed.
     private var typed = Found.searching
     /// Whether it's opened, and knows where the phone is if it can.
     private var isOpen = false
+    /// A pin on the map strip for every place in the list. While Apple Maps is searched,
+    /// the pins from before stay until it answers.
+    private(set) var pins: [PlaceRow] = []
+    /// What the map strip shows. It moves there each time this changes, and stays put
+    /// while it's panned. Nil when there's nowhere to show.
+    private(set) var area: MapArea?
+    /// The place whose pin was tapped, if any.
+    private(set) var selected: PlaceRow.Target?
 
     /// Most recently used first.
     private let places: [YourPlace]
@@ -100,10 +108,12 @@ final class PlaceSearch {
         text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
-    /// Apple's finds, without any that are your places listed above, up to 10.
+    /// Apple's finds, without any that are your places listed above or found twice, up to 10.
     private func mapRows(_ found: [MapPlace]) -> [PlaceRow] {
         let listed = shownPlaces.map(\.place)
-        return found.filter { $0.match(in: listed) == nil }.prefix(Self.mostRows).map { place in
+        var seen = Set<MapPlace>()
+        let unique = found.filter { $0.match(in: listed) == nil && seen.insert($0).inserted }
+        return unique.prefix(Self.mostRows).map { place in
             PlaceRow(
                 name: place.name,
                 detail: PlaceText.detail(hauls: nil, area: place.area, distance: distance(to: place.spot)),
@@ -115,6 +125,49 @@ final class PlaceSearch {
         here.map { PlaceText.distance($0.distance(to: spot), usesMiles: usesMiles) }
     }
 
+    // MARK: The map strip
+
+    /// The row of the pin that was tapped, if any.
+    var selectedRow: PlaceRow? { pins.first { $0.id == selected } }
+
+    /// What VoiceOver says the map shows, such as "Map: you, with 4 places around you".
+    var mapLabel: String {
+        let count = counted(pins.count, "place")
+        guard here != nil else { return "Map: \(pins.isEmpty ? "no places" : count)" }
+        return pins.isEmpty ? "Map: you" : "Map: you, with \(count) around you"
+    }
+
+    /// When a pin is tapped, or nil when the map is tapped anywhere else.
+    func select(_ target: PlaceRow.Target?) {
+        selected = target
+    }
+
+    /// Brings the map up to date with the list, unless Apple Maps is still being searched.
+    /// Then it shows where it was, or you, if it hasn't shown anywhere yet. Either way, a
+    /// selection goes as soon as its row leaves the list.
+    private func updateMap() {
+        let listed = yourRows + (mapSection?.rows ?? [])
+        if !listed.contains(where: { $0.id == selected }) { selected = nil }
+        guard mapSection?.content != .searching else {
+            if area == nil { area = startArea }
+            return
+        }
+        pins = listed
+        if query.isEmpty {
+            area = startArea ?? area
+        } else if let results = MapArea.fitting(pins.map(\.spot)) {
+            // Nothing found leaves it where it was.
+            area = results
+        }
+    }
+
+    /// You and the places near you, or your most recent place when location's off. Your
+    /// places far away can be off the map.
+    private var startArea: MapArea? {
+        guard let here else { return places.first.flatMap { MapArea.fitting([$0.place.spot]) } }
+        return MapArea.around(here, showing: (mapSection?.rows ?? []).map(\.spot))
+    }
+
     // MARK: What it does
 
     /// When the page opens: asks for location if it's never been asked, the first time
@@ -124,7 +177,10 @@ final class PlaceSearch {
         if access == .notAsked { access = await location.ask() }
         await findHere()
         isOpen = true
+        // Shows you straight away, while Near you is searched.
+        updateMap()
         if query.isEmpty { await searchNearby() }
+        updateMap()
     }
 
     /// When the page comes back, as from Settings: if location was turned on or off, it
@@ -137,6 +193,7 @@ final class PlaceSearch {
         nearby = nil
         await findHere()
         if query.isEmpty { await searchNearby() } else { await searchMap(for: query) }
+        updateMap()
     }
 
     /// Filters your places straight away, and searches Apple Maps after a pause. Typing
@@ -147,12 +204,15 @@ final class PlaceSearch {
         if query.isEmpty {
             // Near you, if it was skipped while typing, or tried again if it didn't work.
             if isOpen, nearby == nil || nearby == .failed { await searchNearby() }
+            updateMap()
             return
         }
         typed = .searching
+        updateMap()
         do { try await pause() } catch { return }
         if Task.isCancelled { return }
         await searchMap(for: query)
+        updateMap()
     }
 
     /// The place a row stands for. One on the map that's one of your places is that place,
@@ -214,9 +274,10 @@ final class PlaceSearch {
     }
 }
 
-/// A row in place search: one of your places, or one Apple Maps found.
-struct PlaceRow: Equatable {
-    enum Target: Equatable {
+/// A row in place search: one of your places, or one Apple Maps found. Each has a pin on
+/// the map strip too.
+struct PlaceRow: Equatable, Identifiable {
+    enum Target: Hashable {
         case yours(Place)
         case map(MapPlace)
     }
@@ -225,6 +286,15 @@ struct PlaceRow: Equatable {
     /// Such as "3 hauls · 1.1 km", or "Brunswick · 600 m".
     let detail: String
     let target: Target
+
+    var id: Target { target }
+
+    var spot: Spot {
+        switch target {
+        case .yours(let place): place.spot
+        case .map(let found): found.spot
+        }
+    }
 }
 
 /// Near you or On the map, and what's in it.
