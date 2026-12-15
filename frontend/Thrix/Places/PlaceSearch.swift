@@ -41,18 +41,20 @@ final class PlaceSearch {
     private let places: [YourPlace]
     private let location: Location
     private let mapSearch: MapSearch
+    private let areaLookup: AreaLookup
     private let usesMiles: Bool
     /// The pause after typing before Apple Maps is searched. Throws if typing starts again.
     private let pause: @MainActor () async throws -> Void
 
     init(
-        places: [YourPlace], location: Location, mapSearch: MapSearch,
+        places: [YourPlace], location: Location, mapSearch: MapSearch, areaLookup: AreaLookup = .live,
         usesMiles: Bool = Locale.current.measurementSystem != .metric,
         pause: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(0.3)) }
     ) {
         self.places = places
         self.location = location
         self.mapSearch = mapSearch
+        self.areaLookup = areaLookup
         self.usesMiles = usesMiles
         self.pause = pause
     }
@@ -222,6 +224,11 @@ final class PlaceSearch {
         case .yours(let place): place
         case .map(let found): found.match(in: places.map(\.place)) ?? Place(found)
         }
+    }
+
+    /// A new place to drop a pin and name it, starting from nothing each time.
+    func customPin() -> CustomPin {
+        CustomPin(recent: places.first?.place, location: location, areaLookup: areaLookup)
     }
 
     private func findHere() async {

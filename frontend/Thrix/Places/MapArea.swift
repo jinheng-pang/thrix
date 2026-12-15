@@ -37,6 +37,11 @@ struct MapArea: Equatable, Sendable {
             longitudeSpan: max(longitudeReach * 2 * margin, smallestSpan))
     }
 
+    /// About half a kilometre across, centred on the spot, so streets can be told apart.
+    static func street(around spot: Spot) -> MapArea {
+        MapArea(centre: spot, latitudeSpan: 0.004, longitudeSpan: 0.004)
+    }
+
     var region: MKCoordinateRegion {
         MKCoordinateRegion(
             center: centre.coordinate,

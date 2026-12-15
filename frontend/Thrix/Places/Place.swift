@@ -40,6 +40,15 @@ extension Place {
             appleId: found.appleId.flatMap { $0.isEmpty || $0.count > Self.appleIdCharacters ? nil : $0 })
     }
 
+    /// A new custom pin, dropped at `spot` and named by hand. Its name and area are cut to
+    /// what can be saved.
+    init(pin name: String, at spot: Spot, area: String) {
+        self.init(
+            id: UUID(), name: Self.oneLine(name, cutTo: Self.nameCharacters),
+            latitude: spot.latitude, longitude: spot.longitude,
+            area: Self.oneLine(area, cutTo: Self.areaCharacters), source: .pin, appleId: nil)
+    }
+
     /// Text on one line, trimmed and cut to `limit` characters, each emoji counting as one.
     private static func oneLine(_ text: String, cutTo limit: Int) -> String {
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")

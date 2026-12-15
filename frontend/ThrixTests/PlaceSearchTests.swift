@@ -381,6 +381,8 @@ final class FakeLocation {
     /// What they answer when they're asked.
     var answer = LocationAccess.on
     var here: Spot? = PlaceTests.savers
+    /// Runs while it finds where the phone is, before it answers.
+    var whileFinding: (() -> Void)?
     private(set) var asks = 0
 
     var stand: Location {
@@ -391,7 +393,10 @@ final class FakeLocation {
                 self.access = self.answer
                 return self.answer
             },
-            spot: { self.access == .on ? self.here : nil })
+            spot: {
+                self.whileFinding?()
+                return self.access == .on ? self.here : nil
+            })
     }
 }
 
