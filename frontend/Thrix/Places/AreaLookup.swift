@@ -20,6 +20,8 @@ extension AreaLookup {
     /// Apple's own reverse geocoding. Stops looking when it's given up on.
     static var live: AreaLookup {
         AreaLookup { spot in
+            // Given up on already: the cancel below would come before the lookup starts.
+            try Task.checkCancellation()
             let phone = PhoneGeocoder()
             return try await withTaskCancellationHandler {
                 try await phone.names(at: spot)

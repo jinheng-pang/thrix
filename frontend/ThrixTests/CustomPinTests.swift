@@ -155,6 +155,31 @@ struct CustomPinTests {
 
         #expect(!pin.showsLocate)
         #expect(pin.here == nil)
+        // Back where the hint says it starts.
+        #expect(pin.shown?.centre == Self.savers.spot)
+        #expect(pin.hint == "Location is off · starting at Savers Brunswick")
+    }
+
+    @Test func turningLocationOffAfterMovingTheMapLeavesItWhereItIs() async {
+        let pin = await open(recent: Self.savers)
+        pin.moveMap()
+
+        location.access = .off
+        await pin.refresh()
+
+        #expect(pin.shown?.centre == PlaceTests.savers)
+    }
+
+    @Test func comingBackWhileItsStillOpeningChangesNothing() async {
+        let pin = CustomPin(recent: Self.savers, location: location.stand, areaLookup: lookup.stand)
+        var finds = 0
+        location.whileFinding = { finds += 1 }
+
+        // As when the location prompt makes the page look like it's come back.
+        await pin.refresh()
+        await pin.open()
+
+        #expect(finds == 1)
     }
 
     // MARK: Use this place

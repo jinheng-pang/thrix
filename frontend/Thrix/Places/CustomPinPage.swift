@@ -38,7 +38,7 @@ struct CustomPinPage: View {
                         locateButton
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(.trailing, 16)
-                            .offset(y: mapHeight - 46 - 16)
+                            .offset(y: mapHeight - IconButtonStyle().size - 16)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -90,7 +90,7 @@ struct CustomPinPage: View {
         HStack {
             Button { dismiss() } label: { Image(systemName: "chevron.left") }
                 .buttonStyle(IconButtonStyle())
-                .shadow(color: .black.opacity(0.1), radius: 15, y: 12)
+                .floating()
                 .accessibilityLabel("Back to place search")
             Spacer()
         }
@@ -100,7 +100,7 @@ struct CustomPinPage: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)
                 .background(.white, in: .capsule)
-                .shadow(color: .black.opacity(0.1), radius: 15, y: 12)
+                .floating()
                 .accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, 16)
@@ -131,7 +131,7 @@ struct CustomPinPage: View {
             Image(systemName: "location.fill")
         }
         .buttonStyle(IconButtonStyle())
-        .shadow(color: .black.opacity(0.1), radius: 15, y: 12)
+        .floating()
         .accessibilityLabel("Go to my location")
     }
 
@@ -172,8 +172,9 @@ struct CustomPinPage: View {
             Button(action: use) { BusyLabel("Use this place", isBusy: pin.isFindingArea) }
                 .buttonStyle(MainButtonStyle())
                 .tint(.white)
-                // Stays black with its spinner while the area is looked up.
-                .disabled(!pin.canUse && !pin.isFindingArea)
+                // Stays black with its spinner while the area is looked up. Grey until the
+                // map has said where its middle is, too, which is almost straight away.
+                .disabled(!pin.isFindingArea && (!pin.canUse || spot == nil))
                 .accessibilityLabel(pin.isFindingArea ? "Finding the area…" : "Use this place")
         }
         .padding(.horizontal, 20)
@@ -190,12 +191,19 @@ struct CustomPinPage: View {
 
     /// Looks up the area, then hands the place back. Going back meanwhile drops it.
     private func use() {
-        guard let spot = spot ?? pin.shown?.centre, pin.canUse else { return }
+        guard let spot, pin.canUse else { return }
         isTyping = false
         using = Task {
             guard let place = await pin.use(at: spot), !Task.isCancelled else { return }
             onUse(place)
         }
+    }
+}
+
+extension View {
+    /// The soft shadow of things floating over the map.
+    fileprivate func floating() -> some View {
+        shadow(color: .black.opacity(0.1), radius: 15, y: 12)
     }
 }
 

@@ -17,6 +17,8 @@ final class CustomPin {
     private(set) var hasMoved = false
     /// While **Use this place** looks up the area the pin is in.
     private(set) var isFindingArea = false
+    /// Whether it's opened, and knows where the phone is if it can.
+    private var isOpen = false
 
     /// Your most recent place, if you have one.
     private let recent: Place?
@@ -51,20 +53,24 @@ final class CustomPin {
     /// you are, unless the map's been moved by then.
     func open() async {
         access = location.access()
-        shown = recent.map { MapArea.street(around: $0.spot) }
+        shown = startArea
         await findHere()
+        isOpen = true
     }
 
     /// Whether there's a button to go back to you: only while location is on.
     var showsLocate: Bool { access == .on }
 
     /// When the page comes back, as from Settings: if location was turned on or off, it
-    /// finds you again, or forgets where you were.
+    /// finds you again, or goes back to your most recent place. Not while it's still
+    /// opening, which the location prompt can look like.
     func refresh() async {
+        guard isOpen else { return }
         let now = location.access()
         guard now != access else { return }
         access = now
         here = nil
+        if !hasMoved { shown = startArea }
         await findHere()
     }
 
@@ -112,6 +118,11 @@ final class CustomPin {
             return first
         }
         return names.map { MapPlace.area(subLocality: $0.subLocality, locality: $0.locality) } ?? ""
+    }
+
+    /// Your most recent place, as if location were off, or nil for the map's default view.
+    private var startArea: MapArea? {
+        recent.map { MapArea.street(around: $0.spot) }
     }
 
     private func findHere() async {
