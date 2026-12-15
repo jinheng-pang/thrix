@@ -1,8 +1,8 @@
 import { accountId, json } from "../http";
 import * as aws from "./aws";
-import { type Edit, readEdit } from "./batch";
+import { type Edit, haulRemoved, readEdit } from "./batch";
 import { type ItemEvent, notFound, shown } from "./get";
-import type { Item, Items } from "./items";
+import type { Edited, Item, Items } from "./items";
 import type { ItemPhotos, PhotoCopy } from "./photos";
 
 /** POST /items/{id}/uploads: links for an edit's new extra photos that haven't arrived yet. */
@@ -39,7 +39,7 @@ export function editHandler(items: Items, photos: ItemPhotos) {
       // Before the item, so a saved item can never lose its photos. If the edit isn't
       // saved after all, the new photos are left to be cleared again.
       await photos.keep(account, added);
-      let edited: Item | "changed" | undefined;
+      let edited: Edited | "changed" | "removed" | undefined;
       try {
         edited = await items.edit(account, item, edit);
       } catch (error) {
@@ -50,6 +50,10 @@ export function editHandler(items: Items, photos: ItemPhotos) {
         // Deleted meanwhile.
         await photos.release(account, added);
         return notFound();
+      }
+      if (edited === "removed") {
+        await releaseUnused(items, photos, account, item.id, added);
+        return haulRemoved(edit.haul!.id);
       }
       if (edited === "changed") {
         await releaseUnused(items, photos, account, item.id, added);
@@ -64,7 +68,13 @@ export function editHandler(items: Items, photos: ItemPhotos) {
       await photos.remove(account, onlyIn(item, edit)).catch((error) => {
         console.error("Couldn't delete the photos an edit removed", error);
       });
-      return json(200, await shown(account, edited, photos));
+      const { haul, place } = edited;
+      return json(200, {
+        ...(await shown(account, edited.item, photos)),
+        // Named as in the list, as an item's own "haul" is just its ID.
+        hauls: haul ? [haul] : [],
+        places: place ? [place] : [],
+      });
     }
   };
 }

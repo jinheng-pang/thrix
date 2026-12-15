@@ -1,6 +1,6 @@
 import { accountId, json } from "../http";
 import * as aws from "./aws";
-import { type BatchEvent, capReached, readBatch, readHaul, type Settings } from "./batch";
+import { type BatchEvent, capReached, haulRemoved, readBatch, readHaul, type Settings } from "./batch";
 import { type Items, type SavedBatch, unsaved } from "./items";
 import { copiesOf, type ItemPhotos, type PhotoCopy } from "./photos";
 
@@ -46,11 +46,6 @@ export function saveHandler(items: Items, photos: ItemPhotos, settings: Settings
 
     return json(before ? 200 : 201, { items: result.saved, haul: result.haul, place: result.place });
   };
-}
-
-/** The reply when the haul a batch is sent with isn't there, which the app can tell apart. */
-function haulRemoved(haul: string) {
-  return json(409, { error: "The haul was removed", removedHaul: haul });
 }
 
 function without(copies: PhotoCopy[], keep: PhotoCopy[]): PhotoCopy[] {
