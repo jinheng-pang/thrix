@@ -284,21 +284,27 @@ final class ItemCollection {
         do {
             try await deleteHaulOnAWS(haul.id)
         } catch {
-            Task {
-                // A list already on its way may be from before any were deleted.
-                if let loading { await loading.value }
-                await load()
-            }
+            loadAfresh()
             throw error
         }
         guard isSignedIn() else { return }
         forgetHaul(haul.id)
     }
 
-    /// Takes a haul that's gone from AWS out of the collection, with all its items.
+    /// Takes a haul that's gone from AWS out of the collection, with all its items. Any that
+    /// another phone had moved to a different haul come back with the list.
     private func forgetHaul(_ id: UUID) {
         forget(Set((savedHere + (saved ?? [])).filter { $0.haul == id }.map(\.id)))
         haulsChangedHere[id] = (nil, changeCount)
+        loadAfresh()
+    }
+
+    /// Quietly gets the whole list, from after now: one already on its way is older.
+    private func loadAfresh() {
+        Task {
+            if let loading { await loading.value }
+            await load()
+        }
     }
 
     /// What's shown: newest haul date first, then newest logged, then in the order picked.
@@ -390,6 +396,8 @@ final class ItemCollection {
         // Only if what's shown changed: the small photo's link is new every time.
         if let saved, saved.contains(where: { $0.id == id && Item($0) != Item(fetched.item) }) {
             take(saved.map { $0.id == id ? fetched.item : $0 })
+            // Moved on another phone to a haul this one hasn't heard of.
+            if haul(fetched.item.haul) == nil { loadAfresh() }
         }
         return .current
     }
@@ -401,7 +409,8 @@ final class ItemCollection {
         case deleted
     }
 
-    /// Saves an edit of an item and shows it. If that fails, nothing changes.
+    /// Saves an edit of an item and shows it, in its new haul if it moved. If that fails,
+    /// nothing changes.
     func edit(_ item: Item, to edit: EditToSave) async throws -> Edited {
         let asked = now()
         // Made while it saves, so the new photos show without being downloaded.
@@ -414,6 +423,8 @@ final class ItemCollection {
         let fetched: FetchedItem?
         do { fetched = try await editItem(item.id, edit) } catch {
             copies.cancel()
+            // So the haul it was moving to is gone from the haul sheet too.
+            if case ItemStorage.Refusal.haulRemoved = error { loadAfresh() }
             throw error
         }
         // The copy was wiped meanwhile, and must stay that way.
@@ -427,7 +438,9 @@ final class ItemCollection {
         changedHere[item.id] = (fetched.item, changeCount)
         fullSizeLinks[item.id] = (fetched.fullSize, asked)
         savedHere = savedHere.map { $0.id == item.id ? fetched.item : $0 }
-        if let saved { take(saved.map { $0.id == item.id ? fetched.item : $0 }) }
+        if let saved {
+            take(saved.map { $0.id == item.id ? fetched.item : $0 }, knowing: [fetched.haul].compactMap(\.self))
+        }
         fullPhotos.remove(before.extraPhotos.filter { !fetched.item.extraPhotos.contains($0) })
         for (id, jpeg) in await copies.value where isSignedIn() { fullPhotos.keep(jpeg, of: id) }
         return .saved

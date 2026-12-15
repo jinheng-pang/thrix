@@ -1,11 +1,16 @@
 import SwiftUI
 
-/// One item: its photos, when it was logged, and its notes. Opens straight away from the
+/// One item: its photos, the haul it's in, when it was logged, and its notes. Opens straight away from the
 /// phone's copy, then loads the photos full size and quietly takes on changes from AWS.
 struct ItemPage: View {
     let collection: ItemCollection
     /// The item as it was when it was tapped.
     let opened: Item
+    /// Opens its haul's page.
+    var onOpenHaul: (UUID) -> Void = { _ in }
+    /// Called with the haul it was in, once it's moved out on the edit page and the haul
+    /// went with it.
+    var onHaulRemoved: (UUID) -> Void = { _ in }
     /// Called once it's deleted on the edit page.
     var onDeleted: () -> Void = {}
 
@@ -14,6 +19,8 @@ struct ItemPage: View {
     @State private var index = 0
     @State private var isViewing = false
     @State private var isEditing = false
+    /// The haul it was in when the edit page opened.
+    @State private var haulBeforeEditing: UUID?
     /// Why the edit page closed, if the item went with it.
     @State private var leftEditing: LeftEditing?
 
@@ -41,6 +48,7 @@ struct ItemPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     PhotoPager(photos: photos, index: $index, onTryAgain: tryAgain) { isViewing = true }
+                    if let haul = collection.haul(item.haul) { haulCard(haul).padding(.top, 12) }
                     Text(LoggedLine.text(for: item.loggedAt))
                         .font(.small)
                         .foregroundStyle(Color.muted)
@@ -64,7 +72,7 @@ struct ItemPage: View {
                 switch leftEditing {
                 case .deleted: onDeleted()
                 case .gone: dismiss()
-                case nil: break
+                case nil: sayIfHaulRemoved()
                 }
             }
         ) {
@@ -134,12 +142,32 @@ struct ItemPage: View {
                 .buttonStyle(IconButtonStyle())
                 .accessibilityLabel("Back")
             Spacer()
-            Button("Edit") { isEditing = true }
+            Button("Edit") {
+                haulBeforeEditing = item.haul
+                isEditing = true
+            }
                 .buttonStyle(PlainPillButtonStyle(font: .label, height: 46, border: .black.opacity(0.06)))
                 .fixedSize()
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
+    }
+
+    /// Says so if the item was moved out of its haul on the edit page and was the last in it.
+    private func sayIfHaulRemoved() {
+        guard let before = haulBeforeEditing, before != item.haul, collection.haul(before) == nil else { return }
+        onHaulRemoved(before)
+    }
+
+    private func haulCard(_ haul: Haul) -> some View {
+        let today = collection.today
+        return Button { onOpenHaul(haul.id) } label: {
+            PickCard(systemImage: haul.icon) {
+                HaulLines(name: haul.name, detail: haul.cardDetail(today: today))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(haul.spokenCard(today: today))
     }
 
     private var notes: some View {

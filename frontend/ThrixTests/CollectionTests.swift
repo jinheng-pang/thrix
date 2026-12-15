@@ -751,6 +751,124 @@ struct CollectionTests {
         #expect(ids(nextTime) == [kept.id])
     }
 
+    // MARK: Moving to another haul
+
+    /// Moves an item, changing nothing else.
+    private func move(_ item: SavedItem, to haul: ChosenHaul) -> EditToSave {
+        EditToSave(extraPhotos: item.extraPhotos.map { .kept($0) }, notes: item.notes, haul: haul)
+    }
+
+    @Test func movingAnItemChangesBothHaulsCountsAndItsPlaceInTheCollection() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let moved = saved(daysAgo: 1), stays = saved(daysAgo: 2), inVinted = saved(daysAgo: 3, haul: vinted)
+        store.items = [moved, stays, inVinted]
+        let collection = open()
+        await collection.load()
+        #expect(ids(collection) == [moved.id, stays.id, inVinted.id])
+
+        #expect(try await collection.edit(Item(moved), to: move(moved, to: .saved(vinted))) == .saved)
+
+        #expect(Set(collection.hauls) == [FakeItemStore.market.counting(1), vinted.counting(2)])
+        #expect(collection.items(in: FakeItemStore.market.id).map(\.id) == [stays.id])
+        // By its new haul's date.
+        #expect(ids(collection) == [stays.id, moved.id, inVinted.id])
+        #expect(collection.item(moved.id)?.haulName == "Vinted")
+        #expect(collection.item(moved.id)?.loggedAt == moved.loggedAt)
+        // And keeps it for offline.
+        store.isOffline = true
+        let nextTime = open()
+        await nextTime.load()
+        #expect(Set(nextTime.hauls) == Set(collection.hauls))
+        #expect(nextTime.item(moved.id)?.haul == vinted.id)
+    }
+
+    @Test func movingAHaulsLastItemOutRemovesItAndItsPlace() async throws {
+        let atSavers = haul(at: .savers, day: 10)
+        store.hauls.append(atSavers)
+        let moved = saved(daysAgo: 1, haul: atSavers)
+        store.items = [moved, saved(daysAgo: 2)]
+        let collection = open()
+        await collection.load()
+
+        _ = try await collection.edit(Item(moved), to: move(moved, to: .new(at: .pin)))
+
+        #expect(collection.haul(atSavers.id) == nil)
+        #expect(collection.hauls.count == 2)
+        #expect(collection.places == [YourPlace(place: .pin, haulCount: 1)])
+    }
+
+    @Test func aMoveWhileFetchingIsntUndone() async throws {
+        let moved = saved(daysAgo: 1), stays = saved(daysAgo: 2)
+        store.items = [moved, stays]
+        let collection = open()
+        await collection.load()
+        store.holdsFetches = true
+        let loading = Task { await collection.load() }
+        while !store.isFetching { await Task.yield() }
+        let new = ChosenHaul.new(named: "Gift from Mum")
+
+        _ = try await collection.edit(Item(moved), to: move(moved, to: new))
+        // The fetch answers with the list as it was before the move.
+        await store.answerFetches()
+        await loading.value
+
+        #expect(Set(collection.hauls) == [FakeItemStore.market.counting(1), new.haul.counting(1)])
+        #expect(collection.item(moved.id)?.haulName == "Gift from Mum")
+    }
+
+    @Test func aMoveToARemovedHaulChangesNothingAndTakesTheHaulOut() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let item = saved(daysAgo: 1)
+        store.items = [item, saved(daysAgo: 2, haul: vinted)]
+        let collection = open()
+        await collection.load()
+        // Its last item is deleted on another phone.
+        store.items.removeAll { $0.haul == vinted.id }
+
+        await #expect(throws: ItemStorage.Refusal.haulRemoved) {
+            try await collection.edit(Item(item), to: move(item, to: .saved(vinted)))
+        }
+        await collection.load()
+
+        #expect(collection.item(item.id)?.haul == FakeItemStore.market.id)
+        #expect(collection.hauls == [FakeItemStore.market])
+    }
+
+    @Test func anItemMovedOnAnotherPhoneToAHaulThisOneDoesntHaveGetsIt() async throws {
+        let item = saved(daysAgo: 1)
+        store.items = [item]
+        let collection = open()
+        await collection.load()
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        store.items = [item.with(haul: vinted.id)]
+
+        #expect(await collection.refresh(Item(item)) == .current)
+        for _ in 0..<100 where collection.haul(vinted.id) == nil { await Task.yield() }
+
+        #expect(collection.haul(vinted.id) == vinted.counting(1))
+        #expect(collection.item(item.id)?.haulName == "Vinted")
+    }
+
+    @Test func itemsMovedOnAnotherPhoneStayWhenTheirOldHaulTurnsOutToBeGone() async throws {
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        let item = saved(daysAgo: 1, haul: vinted)
+        store.items = [item, saved(daysAgo: 2)]
+        let collection = open()
+        await collection.load()
+        store.items = store.items.map { $0.with(haul: FakeItemStore.market.id) }
+
+        let details = HaulDetails(origin: .named("Depop"), date: vinted.date)
+        #expect(try await collection.editHaul(vinted, to: details) == .deleted)
+        for _ in 0..<100 where collection.item(item.id) == nil { await Task.yield() }
+
+        #expect(collection.item(item.id)?.haul == FakeItemStore.market.id)
+        #expect(collection.hauls == [FakeItemStore.market.counting(2)])
+    }
+
     @Test func letsGoOfPhotosAnEditRemoved() async throws {
         let saved = withExtraPhoto()
         store.items = [saved]
@@ -1178,10 +1296,11 @@ private final class Clock {
 }
 
 extension SavedItem {
-    /// The same item with other extra photos and notes, as when it's edited.
-    fileprivate func with(extraPhotos: [UUID], notes: String) -> SavedItem {
+    /// The same item with other extra photos and notes, as when it's edited, or in another
+    /// haul, as when it's moved.
+    fileprivate func with(extraPhotos: [UUID] = [], notes: String = "", haul: UUID? = nil) -> SavedItem {
         SavedItem(
-            id: id, batch: batch, haul: haul, loggedAt: loggedAt, position: position, mainPhoto: mainPhoto,
+            id: id, batch: batch, haul: haul ?? self.haul, loggedAt: loggedAt, position: position, mainPhoto: mainPhoto,
             smallPhoto: smallPhoto, extraPhotos: extraPhotos, notes: notes)
     }
 }
@@ -1260,9 +1379,19 @@ private final class FakeItemStore {
     func edit(_ id: UUID, _ edit: EditToSave) async throws -> FetchedItem? {
         if isOffline { throw URLError(.notConnectedToInternet) }
         guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
-        items[index] = items[index].with(extraPhotos: edit.extraPhotos.map(\.id), notes: edit.notes)
+        if let chosen = edit.haul {
+            if chosen.isNew {
+                hauls.append(chosen.haul)
+            } else if !listedHauls.contains(where: { $0.id == chosen.haul.id }) {
+                throw ItemStorage.Refusal.haulRemoved
+            }
+        }
+        items[index] = items[index].with(
+            extraPhotos: edit.extraPhotos.map(\.id), notes: edit.notes, haul: edit.haul?.haul.id)
         for photo in edit.newPhotos { fullPhotos[photo.id] = CollectionTests.jpeg }
-        return try await fetchOne(id)
+        var edited = try await fetchOne(id)
+        edited?.haul = listedHauls.first { $0.id == items[index].haul }
+        return edited
     }
 
     func delete(_ id: UUID) async throws {

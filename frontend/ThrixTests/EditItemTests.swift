@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 @testable import Thrix
 
-/// Editing an item's extra photos and notes, and deleting it.
+/// Editing an item's extra photos, notes and haul, and deleting it.
 @MainActor
 struct EditItemTests {
     private let library = FakeLibrary()
@@ -176,6 +176,139 @@ struct EditItemTests {
         store.result = .deleted
 
         #expect(await edit.save() == .deleted)
+    }
+
+    // MARK: Its haul
+
+    private let today = HaulDate(year: 2026, month: 12, day: 14)
+    /// The haul the item is in, with another item too.
+    private var market: Haul {
+        Haul(id: item.haul, place: .savers, date: HaulDate(year: 2026, month: 12, day: 13), itemCount: 2)
+    }
+    private let vinted = Haul(
+        id: UUID(), name: "Vinted", date: HaulDate(year: 2026, month: 12, day: 10), itemCount: 1)
+
+    @Test func staysInItsHaulWithNothingToSay() async {
+        #expect(edit.chosenHaul == item.haul)
+        #expect(edit.move == nil)
+        #expect(edit.haulNote(from: market, today: today) == nil)
+
+        edit.notes = "Wool, $8"
+        #expect(await edit.save() == .saved)
+        #expect(store.saved.first?.haul == nil)
+    }
+
+    @Test func pickingAnotherHaulMovesItOnceSaved() async {
+        edit.choose(vinted)
+
+        // Ticked in the sheet.
+        #expect(edit.chosenHaul == vinted.id)
+        #expect(edit.hasChanges)
+        #expect(edit.nextStep == .save)
+        #expect(edit.haulNote(from: market, today: today) == .movingFrom("Savers Brunswick · Yesterday"))
+        #expect(HaulNote.movingFrom("Savers Brunswick · Yesterday").text == "Moving from Savers Brunswick · Yesterday")
+        #expect(store.saved.isEmpty)
+
+        #expect(await edit.save() == .saved)
+        #expect(store.saved.first?.haul == .saved(vinted))
+        #expect(store.saved.first?.notes == "Wool")
+        #expect(store.saved.first?.extraPhotos.map(\.id) == [back, cuff])
+    }
+
+    @Test func pickingItsOwnHaulAgainUndoesTheMove() {
+        edit.choose(vinted)
+        edit.choose(market)
+
+        #expect(edit.chosenHaul == item.haul)
+        #expect(edit.haulNote(from: market, today: today) == nil)
+        #expect(!edit.hasChanges)
+        #expect(edit.nextStep == .unchanged)
+
+        edit.choose(vinted)
+        edit.notes = "Wool, $8"
+        edit.choose(market)
+        #expect(edit.nextStep == .save)
+    }
+
+    @Test func movingTheLastItemOutWarnsThatItsHaulGoes() {
+        edit.choose(vinted)
+
+        let note = edit.haulNote(from: market.with(itemCount: 1), today: today)
+
+        #expect(note == .removes("Savers Brunswick"))
+        #expect(note?.text == "Savers Brunswick has no other items, so it will be removed when you save.")
+    }
+
+    @Test func aNewHaulIsMadeWithTheSaveAndDroppedIfAnotherIsPicked() async throws {
+        edit.makeHaul(.named(" Gift from Mum "), on: today)
+
+        let new = try #require(edit.newHaul)
+        #expect(new.name == "Gift from Mum")
+        #expect(new.date == today)
+        #expect(edit.chosenHaul == new.id)
+        #expect(edit.move?.summary(today: today) == "Today · New")
+        // Picking it again in the sheet keeps it.
+        edit.choose(new)
+        #expect(edit.newHaul == new)
+
+        edit.choose(vinted)
+        #expect(edit.newHaul == nil)
+
+        edit.makeHaul(.place(.pin), on: today)
+        #expect(edit.newHaul?.id != new.id)
+        #expect(await edit.save() == .saved)
+        #expect(store.saved.first?.haul?.isNew == true)
+        #expect(store.saved.first?.haul?.haul.place == .pin)
+    }
+
+    @Test func withItsHaulMissingFromThePhonePickingOneStillMovesIt() {
+        #expect(edit.haulNote(from: nil, today: today) == nil)
+
+        edit.choose(vinted)
+
+        #expect(edit.haulNote(from: nil, today: today) == nil)
+        #expect(edit.nextStep == .save)
+    }
+
+    @Test func aHaulRemovedMeanwhileGoesBackToItsOwnAndKeepsTheRest() async {
+        edit.notes = "Wool, $8"
+        edit.choose(vinted)
+        store.failure = ItemStorage.Refusal.haulRemoved
+
+        #expect(await edit.save() == .failed)
+
+        #expect(edit.chosenHaul == item.haul)
+        #expect(edit.haulNote(from: market, today: today) == .removed)
+        #expect(HaulNote.removed.text == "This haul was removed. Choose another one.")
+        #expect(edit.notes == "Wool, $8")
+        #expect(edit.nextStep == .save)
+
+        store.failure = nil
+        edit.choose(Haul(id: UUID(), name: "Depop", date: today, itemCount: 3))
+        #expect(edit.haulNote(from: market, today: today) == .movingFrom("Savers Brunswick · Yesterday"))
+    }
+
+    @Test func aHaulRemovedMeanwhileWithNoOtherChangesLeavesNothingToSave() async {
+        edit.choose(vinted)
+        store.failure = ItemStorage.Refusal.haulRemoved
+
+        #expect(await edit.save() == .failed)
+
+        #expect(edit.nextStep == .unchanged)
+        #expect(edit.haulNote(from: market, today: today) == .removed)
+        // Picking its own haul settles it too.
+        edit.choose(market)
+        #expect(edit.haulNote(from: market, today: today) == nil)
+    }
+
+    @Test func aMoveThatFailsOfflineIsKeptToTryAgain() async {
+        edit.choose(vinted)
+        store.failure = URLError(.notConnectedToInternet)
+
+        #expect(await edit.save() == .failed)
+
+        #expect(edit.nextStep.problem == "You're offline. Connect and try again.")
+        #expect(edit.chosenHaul == vinted.id)
     }
 
     // MARK: Deleting

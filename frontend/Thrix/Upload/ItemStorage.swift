@@ -36,8 +36,8 @@ struct ItemStorage {
     enum Refusal: Error, Equatable {
         /// It would take the account past this many items today.
         case dailyCap(Int)
-        /// The haul it was going into isn't there any more: its last item was deleted,
-        /// maybe on another phone.
+        /// The haul it was going into isn't there any more: its last item was deleted or
+        /// moved out, maybe on another phone.
         case haulRemoved
         /// Turned down for some other reason. Trying again may work.
         case status(Int)
@@ -59,11 +59,6 @@ struct ItemStorage {
         try await send(batch.photos, links, progress: progress)
 
         let reply = try await backend.call("PUT", path, json: body)
-        if reply.response.statusCode == 409,
-            (try? JSONDecoder().decode(HaulRemoved.self, from: reply.data)) != nil
-        {
-            throw Refusal.haulRemoved
-        }
         try check(reply, expecting: [200, 201])
         struct Saved: Decodable {
             struct Item: Decodable { let loggedAt: Date }
@@ -117,9 +112,10 @@ struct ItemStorage {
         return try FetchedItem(reply.data)
     }
 
-    /// Saves an edit of an item, sending only its new photos. All of it is saved, or none.
-    /// The last edit saved wins. Nil if the item isn't in the account's collection, as
-    /// when it was deleted on another phone. Throws `URLError` offline.
+    /// Saves an edit of an item, sending only its new photos, and gives the item with the
+    /// haul it's in now. All of it is saved, or none. The last edit saved wins. Nil if the
+    /// item isn't in the account's collection, as when it was deleted on another phone.
+    /// Throws `Refusal.haulRemoved` if the haul it's moving to is gone, and `URLError` offline.
     func edit(_ id: UUID, to edit: EditToSave) async throws -> FetchedItem? {
         let path = "/items/\(id.text)"
         let body = EditBody(edit)
@@ -129,7 +125,16 @@ struct ItemStorage {
         let reply = try await backend.call("PUT", path, json: body)
         if isGone(reply) { return nil }
         try check(reply, expecting: [200])
-        return try FetchedItem(reply.data)
+        var edited = try FetchedItem(reply.data)
+        struct Saved: Decodable {
+            /// The haul it's in now, and that haul's place if it has one.
+            let hauls: [HaulRecord]
+            let places: [Place]
+        }
+        if let saved = try? JSONDecoder().decode(Saved.self, from: reply.data) {
+            edited.haul = saved.hauls.first?.haul(places: saved.places)
+        }
+        return edited
     }
 
     /// Deletes an item and all its photos, for good. One that's already gone counts as
@@ -230,6 +235,9 @@ struct ItemStorage {
         if status == 429, let cap = try? JSONDecoder().decode(CapReached.self, from: reply.data) {
             throw Refusal.dailyCap(cap.cap)
         }
+        if status == 409, (try? JSONDecoder().decode(HaulRemoved.self, from: reply.data)) != nil {
+            throw Refusal.haulRemoved
+        }
         throw Refusal.status(status)
     }
 
@@ -303,6 +311,8 @@ struct SavedItem: Codable, Equatable, Sendable {
 struct FetchedItem: Equatable, Sendable {
     let item: SavedItem
     let fullSize: [UUID: URL]
+    /// The haul it's in, as it is now. Only comes with a saved edit.
+    var haul: Haul?
 }
 
 extension FetchedItem {
@@ -318,7 +328,8 @@ extension FetchedItem {
     }
 }
 
-/// An edit of an item as it's saved to AWS: its extra photos and notes as they should be now.
+/// An edit of an item as it's saved to AWS: its extra photos and notes as they should be
+/// now, and the haul to move it to, if any.
 struct EditToSave: Sendable {
     enum ExtraPhoto: Sendable {
         /// One it has already.
@@ -337,6 +348,8 @@ struct EditToSave: Sendable {
     /// In the order they should be shown.
     let extraPhotos: [ExtraPhoto]
     let notes: String
+    /// Nil leaves it in the haul it's in.
+    var haul: ChosenHaul?
 
     var newPhotos: [BatchToSave.Photo] {
         extraPhotos.compactMap { if case .new(let photo) = $0 { photo } else { nil } }
@@ -347,10 +360,12 @@ struct EditToSave: Sendable {
 private struct EditBody: Encodable {
     let extraPhotos: [String]
     let notes: String
+    let haul: SaveBody.HaulBody?
 
     init(_ edit: EditToSave) {
         extraPhotos = edit.extraPhotos.map(\.id.text)
         notes = edit.notes
+        haul = edit.haul.map(SaveBody.HaulBody.init)
     }
 }
 
@@ -416,6 +431,14 @@ private struct SaveBody: Encodable {
         let name: String?
         let place: PlaceBody?
         let date: HaulDate?
+
+        init(_ chosen: ChosenHaul) {
+            let new = chosen.isNew ? chosen.haul : nil
+            id = chosen.haul.id.text
+            name = new.flatMap { $0.place == nil ? $0.name : nil }
+            place = new?.place.map(PlaceBody.init)
+            date = new?.date
+        }
     }
 
     struct PlaceBody: Encodable {
@@ -442,11 +465,7 @@ private struct SaveBody: Encodable {
     let haul: HaulBody
 
     init(_ batch: BatchToSave) {
-        let chosen = batch.haul
-        let new = chosen.isNew ? chosen.haul : nil
-        haul = HaulBody(
-            id: chosen.haul.id.text, name: new.flatMap { $0.place == nil ? $0.name : nil },
-            place: new?.place.map(PlaceBody.init), date: new?.date)
+        haul = HaulBody(batch.haul)
         items = batch.items.map { item in
             Item(
                 id: item.id.text, mainPhoto: item.mainPhoto.id.text,

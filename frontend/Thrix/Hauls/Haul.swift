@@ -76,8 +76,8 @@ struct HaulRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// The haul a batch is going into: one already saved, or a new one made on this phone,
-/// which is only saved with the batch.
+/// The haul a batch or a moved item is going into: one already saved, or a new one made on
+/// this phone, which is only saved with the batch or the edit.
 struct ChosenHaul: Equatable, Sendable {
     let haul: Haul
     let isNew: Bool
@@ -120,10 +120,31 @@ extension Haul.Origin {
     }
 }
 
+extension Haul {
+    /// Stands for it on a card: a pin for one with a place, a bag for one without.
+    var icon: String { place == nil ? "bag" : "mappin" }
+
+    /// The line under its name on the item page, such as "Haul · Sat 12 Dec · 3 items".
+    func cardDetail(today: HaulDate) -> String { "Haul · \(summary(today: today))" }
+
+    /// What VoiceOver says for its card on the item page, such as "Haul: Savers Brunswick,
+    /// Sat 12 Dec, 3 items".
+    func spokenCard(today: HaulDate) -> String {
+        "Haul: \(name), \(date.label(today: today)), \(counted(itemCount, "item"))"
+    }
+}
+
 extension ChosenHaul {
-    /// Where a batch is going, such as "Today · 3 items so far", or "Today · New".
-    func summary(today: HaulDate) -> String {
-        isNew ? "\(haul.date.label(today: today)) · New" : haul.summary(today: today, soFar: true)
+    /// A new one, at a place or with a name, which is trimmed.
+    static func made(_ origin: Haul.Origin, on date: HaulDate) -> ChosenHaul {
+        let origin: Haul.Origin = if case .named(let name) = origin { .named(HaulName.toSave(name) ?? name) } else { origin }
+        return ChosenHaul(haul: Haul(id: UUID(), origin: origin, date: date, itemCount: 0), isNew: true)
+    }
+
+    /// Where a batch is going, such as "Today · 3 items so far", or "Today · New". Where no
+    /// more are being added, just "Today · 3 items".
+    func summary(today: HaulDate, soFar: Bool = true) -> String {
+        isNew ? "\(haul.date.label(today: today)) · New" : haul.summary(today: today, soFar: soFar)
     }
 }
 

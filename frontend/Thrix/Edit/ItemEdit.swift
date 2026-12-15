@@ -2,8 +2,8 @@ import Observation
 import PhotosUI
 import SwiftUI
 
-/// An edit of an item's extra photos and notes. It's a draft: nothing is uploaded or
-/// deleted until it's saved, and then all of it is saved, or none.
+/// An edit of an item's extra photos, its notes and the haul it's in. It's a draft: nothing
+/// is uploaded, moved or deleted until it's saved, and then all of it is saved, or none.
 @MainActor @Observable
 final class ItemEdit {
     /// An extra photo as the edit has it.
@@ -31,6 +31,10 @@ final class ItemEdit {
     /// In the order they're shown.
     private(set) var extraPhotos: [ExtraPhoto]
     var notes: String
+    /// The haul it's moving to. Nil while it stays in its own.
+    private(set) var move: ChosenHaul?
+    /// Whether the haul it was moving to turned out to be removed when it was saved.
+    private var haulWasRemoved = false
 
     private var isSaving = false
     private var saveProblem: SaveFailure?
@@ -56,7 +60,7 @@ final class ItemEdit {
 
     /// Whether anything is different from the item as it's saved.
     var hasChanges: Bool {
-        notes != item.notes || extraPhotos.map(\.id) != item.extraPhotos
+        notes != item.notes || extraPhotos.map(\.id) != item.extraPhotos || move != nil
     }
 
     private var newPhotos: [NewPhoto] { extraPhotos.compactMap(\.newPhoto) }
@@ -99,6 +103,37 @@ final class ItemEdit {
         for photo in newPhotos { photo.checkAgain() }
     }
 
+    // MARK: Its haul
+
+    /// The haul that's ticked: the one it's moving to, or its own.
+    var chosenHaul: UUID { move?.haul.id ?? item.haul }
+
+    /// The new haul made for it, while that's the one chosen.
+    var newHaul: Haul? { move?.isNew == true ? move?.haul : nil }
+
+    /// Moves it to a haul that's already saved, or with its own haul, leaves it there. A new
+    /// haul made before is dropped, unless that's the one picked again.
+    func choose(_ haul: Haul) {
+        guard haul.id != newHaul?.id else { return }
+        move = haul.id == item.haul ? nil : ChosenHaul(haul: haul, isNew: false)
+        haulWasRemoved = false
+    }
+
+    /// Makes a new haul, at a place or with a name, and moves it to that. The haul, and its
+    /// place if that's new, are only saved with the edit.
+    func makeHaul(_ origin: Haul.Origin, on date: HaulDate) {
+        move = .made(origin, on: date)
+        haulWasRemoved = false
+    }
+
+    /// What to say under the haul, if anything. `own` is the haul it's in as the collection
+    /// has it now, if it does.
+    func haulNote(from own: Haul?, today: HaulDate) -> HaulNote? {
+        if haulWasRemoved { return .removed }
+        guard move != nil, let own else { return nil }
+        return own.itemCount <= 1 ? .removes(own.name) : .movingFrom("\(own.name) · \(own.date.label(today: today))")
+    }
+
     // MARK: Saving
 
     /// What the button at the bottom does. The first that applies wins.
@@ -131,7 +166,7 @@ final class ItemEdit {
                 case .new(let new): new.loaded.map { .new(BatchToSave.Photo(id: new.id, file: $0.original)) }
                 }
             },
-            notes: notes)
+            notes: notes, haul: move)
         isSaving = true
         do {
             // Stays locked after this, as the page is about to close.
@@ -139,12 +174,39 @@ final class ItemEdit {
             case .saved: return .saved
             case .deleted: return .deleted
             }
+        } catch ItemStorage.Refusal.haulRemoved {
+            move = nil
+            haulWasRemoved = true
+            saveProblem = nil
+            isSaving = false
+            return .failed
         } catch {
             saveProblem = SaveFailure(error)
             isSaving = false
             return .failed
         }
     }
+}
+
+/// What Edit item says under the item's haul.
+enum HaulNote: Hashable {
+    /// It's moving out of this haul, such as "Vinted · Sat 12 Dec".
+    case movingFrom(String)
+    /// It's the last item in the haul with this name, which goes when it moves.
+    case removes(String)
+    /// The haul it was moving to had been removed, so nothing was saved.
+    case removed
+
+    var text: String {
+        switch self {
+        case .movingFrom(let haul): "Moving from \(haul)"
+        case .removes(let name): name + Self.willBeRemoved
+        case .removed: "This haul was removed. Choose another one."
+        }
+    }
+
+    /// What follows the haul's name, which is bold, when it's the last item's.
+    static let willBeRemoved = " has no other items, so it will be removed when you save."
 }
 
 /// What saving an edit did.

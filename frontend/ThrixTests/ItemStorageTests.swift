@@ -369,6 +369,60 @@ struct ItemStorageTests {
         #expect(try await storage.edit(coat.id, to: EditToSave(extraPhotos: [], notes: "")) == nil)
     }
 
+    @Test func movesAnItemToAHaulAlreadySavedByItsIDAlone() async throws {
+        let batch = try coatAndScarf(), other = try coatAndScarf(into: .new(at: .savers))
+        try await storage.save(batch) { _, _ in }
+        let savers = try await storage.save(other) { _, _ in }.haul
+
+        let edited = try #require(try await storage.edit(
+            batch.items[0].id, to: EditToSave(extraPhotos: [], notes: "Wool", haul: .saved(savers))))
+
+        #expect(edited.item.haul == savers.id)
+        #expect(edited.item.notes == "Wool")
+        #expect(edited.haul == savers.with(itemCount: 3))
+        #expect((phone.api.sentEdits.last?["haul"] as? [String: Any])?.keys.sorted() == ["id"])
+        let hauls = try await storage.collection().hauls
+        #expect(Set(hauls) == [savers.with(itemCount: 3), batch.haul.haul.with(itemCount: 1)])
+    }
+
+    @Test func movesAnItemToANewHaulMadeWithTheEdit() async throws {
+        let batch = try coatAndScarf()
+        try await storage.save(batch) { _, _ in }
+        let new = ChosenHaul.new(at: .savers, date: HaulDate(year: 2026, month: 12, day: 1))
+
+        let edited = try #require(try await storage.edit(
+            batch.items[0].id, to: EditToSave(extraPhotos: [], notes: "", haul: new)))
+
+        #expect(edited.haul == new.haul.with(itemCount: 1))
+        let sent = try #require(phone.api.sentEdits.last?["haul"] as? [String: Any])
+        #expect(sent["date"] as? String == "2026-12-01")
+        #expect((sent["place"] as? [String: Any])?["name"] as? String == "Savers Brunswick")
+        #expect(try await storage.collection().hauls.contains(new.haul.with(itemCount: 1)))
+    }
+
+    @Test func anEditWithNoMoveSendsNoHaul() async throws {
+        let batch = try coatAndScarf()
+        let vinted = try await storage.save(batch) { _, _ in }.haul
+
+        let edited = try #require(
+            try await storage.edit(batch.items[0].id, to: EditToSave(extraPhotos: [], notes: "Wool")))
+
+        #expect(phone.api.sentEdits.last?.keys.sorted() == ["extraPhotos", "notes"])
+        #expect(edited.haul == vinted)
+    }
+
+    @Test func saysWhenTheHaulAnItemIsMovingToWasRemoved() async throws {
+        let batch = try coatAndScarf(), gone = try coatAndScarf(into: .new(named: "Depop"))
+        try await storage.save(batch) { _, _ in }
+        let depop = try await storage.save(gone) { _, _ in }.haul
+        try await storage.deleteHaul(depop.id)
+
+        await #expect(throws: ItemStorage.Refusal.haulRemoved) {
+            try await storage.edit(
+                batch.items[0].id, to: EditToSave(extraPhotos: [], notes: "", haul: .saved(depop)))
+        }
+    }
+
     @Test func deletesAnItemAndItsPhotos() async throws {
         let batch = try coatAndScarf()
         try await storage.save(batch) { _, _ in }
