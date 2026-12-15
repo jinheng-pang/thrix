@@ -178,8 +178,8 @@ export class ThrixStack extends Stack {
   }
 
   /**
-   * Saves batches of items, lists them, and gets, edits or deletes one. Their photos go
-   * straight between the app and S3.
+   * Saves batches of items, lists them, gets, edits or deletes one, and edits or deletes a
+   * haul. Their photos go straight between the app and S3.
    */
   private items(api: HttpApi, photos: Bucket) {
     const table = new Table(this, "Items", {
@@ -276,6 +276,24 @@ export class ThrixStack extends Stack {
     table.grantReadWriteData(remove);
     photos.grantDelete(remove, "items/*");
     route("/items/{id}", HttpMethod.DELETE, remove);
+
+    const editHaul = this.handler("EditHaul", "items/edit-haul", {
+      environment,
+      timeout: Duration.seconds(15),
+      memorySize: 256,
+    });
+    table.grantReadWriteData(editHaul);
+    route("/hauls/{id}", HttpMethod.PUT, editHaul);
+
+    // As long as API Gateway waits, because a big haul is deleted a group at a time.
+    const deleteHaul = this.handler("DeleteHaul", "items/delete-haul", {
+      environment,
+      timeout: Duration.seconds(28),
+      memorySize: 512,
+    });
+    table.grantReadWriteData(deleteHaul);
+    photos.grantDelete(deleteHaul, "items/*");
+    route("/hauls/{id}", HttpMethod.DELETE, deleteHaul);
   }
 
   /** Where people sign up and sign in, with Google or an emailed code. */

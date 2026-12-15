@@ -3,6 +3,8 @@ import { CreateTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { NewItem } from "../items/batch";
 import { deleteHandler } from "../items/delete";
+import { deleteHaulHandler } from "../items/delete-haul";
+import { editHaulHandler } from "../items/edit-haul";
 import { editHandler, editUploadsHandler } from "../items/edit";
 import { getHandler } from "../items/get";
 import { Items } from "../items/items";
@@ -90,6 +92,9 @@ export interface TestChange {
   notes: string;
 }
 
+/** What an edit of a haul sends: its date, and a name or a place, as they should be now. */
+export type TestHaulEdit = { date: string } & ({ name: string } | { place: TestPlace });
+
 interface Upload {
   url: string;
   fields: Record<string, string>;
@@ -108,6 +113,8 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
   const remove = deleteHandler(items, photos);
   const editUploads = editUploadsHandler(items, photos);
   const edit = editHandler(items, photos);
+  const editHaul = editHaulHandler(items);
+  const removeHaul = deleteHaulHandler(items, photos);
   const editRequest = (account: string, id: string, change: TestChange) => ({
     ...signedIn(account),
     pathParameters: { id },
@@ -128,6 +135,10 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
     /** Every photo kept in S3, and their tags. */
     photos: s3.photos,
     tags: s3.tags,
+    /** S3 goes down after this many more requests to delete photos. */
+    failDeletesAfter(requests: number) {
+      s3.deletesLeft = requests;
+    },
 
     /** The app asks for upload links for a batch. */
     async uploads(batch: TestBatch, account = "mia") {
@@ -182,6 +193,17 @@ export async function itemsEndpoint({ dailyCap = 100 } = {}) {
       const { uploads } = await endpoint.editUploads(id, change, account);
       for (const upload of uploads ?? []) endpoint.upload(upload);
       return endpoint.saveEdit(id, change, account);
+    },
+
+    /** The app saves an edit of a haul. */
+    async editHaul(id: string, change: TestHaulEdit, account = "mia") {
+      const body = JSON.stringify(change);
+      return reply(await editHaul({ ...signedIn(account), pathParameters: { id }, body }));
+    },
+
+    /** The app deletes a haul and all its items. */
+    async deleteHaul(id: string, account = "mia") {
+      return reply(await removeHaul({ ...signedIn(account), pathParameters: { id } }));
     },
 
     /** The app deletes one item. */
