@@ -12,6 +12,9 @@ struct PlaceSearchPage: View {
     @State private var text = ""
     /// The search for what's typed, which typing again cancels.
     @State private var typing: Task<Void, Never>?
+    /// "Not on the map?": a new one each time, so it starts fresh.
+    @State private var customPin: CustomPin?
+    @State private var isDroppingPin = false
     @FocusState private var isTyping: Bool
 
     var body: some View {
@@ -43,6 +46,9 @@ struct PlaceSearchPage: View {
         .foregroundStyle(Color.ink)
         .toolbar(.hidden)
         .background(EdgeSwipeBack())
+        .navigationDestination(isPresented: $isDroppingPin) {
+            if let customPin { CustomPinPage(pin: customPin, onUse: pick) }
+        }
         .task { await search.open() }
         .onDisappear { typing?.cancel() }
         .onChange(of: text) {
@@ -176,9 +182,13 @@ struct PlaceSearchPage: View {
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.black.opacity(0.05)))
     }
 
-    /// Always last. Dropping a pin comes with custom pins (#11): until then it does nothing.
+    /// Always last. Opens New place, to drop a pin and name it.
     private var notOnTheMap: some View {
-        Button {} label: {
+        Button {
+            isTyping = false
+            customPin = search.customPin()
+            isDroppingPin = true
+        } label: {
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.line, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
@@ -202,8 +212,13 @@ struct PlaceSearchPage: View {
     }
 
     private func pick(_ row: PlaceRow) {
+        pick(search.pick(row))
+    }
+
+    /// Goes back to whatever opened place search, with the place picked.
+    private func pick(_ place: Place) {
         typing?.cancel()
-        onPick(search.pick(row))
+        onPick(place)
         dismiss()
     }
 }
