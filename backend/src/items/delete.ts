@@ -16,7 +16,7 @@ export function deleteHandler(items: Items, photos: ItemPhotos) {
   };
 }
 
-/** Deletes items that are in one haul, few enough to delete together, and all their photos. */
+/** Deletes items from one haul, few enough to delete together, and all their photos. */
 export async function deleteWithPhotos(items: Items, photos: ItemPhotos, account: string, group: Item[]) {
   // Photos first: if this fails, the items are still there for the app to try again.
   await photos.remove(account, copiesOf(group));

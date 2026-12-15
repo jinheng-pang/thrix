@@ -81,6 +81,12 @@ struct HaulRecord: Codable, Equatable, Sendable {
 struct ChosenHaul: Equatable, Sendable {
     let haul: Haul
     let isNew: Bool
+
+    /// The haul, if it's a new one.
+    var newHaul: Haul? { isNew ? haul : nil }
+
+    /// What to say when it turned out to be gone.
+    static let removedMessage = "This haul was removed. Choose another one."
 }
 
 extension Haul {

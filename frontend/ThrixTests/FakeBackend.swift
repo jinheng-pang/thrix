@@ -139,7 +139,10 @@ final class FakeBackend {
         if earlier == nil, let refused = makeIfNew(id, chosen) { return refused }
         let isNew = batches[batch] == nil
         loggedToday += items.count - (batches[batch]?.count ?? 0)
-        batches[batch] = items.map { $0.merging(["haul": haul]) { $1 } }
+        // One that's been moved since an earlier try stays where it is now.
+        let hauls = Dictionary(
+            uniqueKeysWithValues: (batches[batch] ?? []).map { ($0["id"] as? String ?? "", $0["haul"] ?? haul) })
+        batches[batch] = items.map { $0.merging(["haul": hauls[$0["id"] as? String ?? ""] ?? haul]) { $1 } }
         if isNew { logged[batch] = now }
         let loggedAt = Self.javaScriptTime.string(from: logged[batch]!)
         var reply: [String: Any] = [

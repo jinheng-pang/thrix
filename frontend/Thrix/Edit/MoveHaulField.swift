@@ -12,16 +12,6 @@ struct MoveHaulField: View {
     /// New haul was tapped in the sheet, so it opens once the sheet has gone.
     @State private var wantsNewHaul = false
 
-    /// The haul it's in now. Nil if the phone doesn't have it.
-    private var own: Haul? { collection.haul(edit.item.haul) }
-
-    /// The haul it would be in once saved, as the collection has it now: its count is
-    /// without the move.
-    private var shown: ChosenHaul? {
-        guard let move = edit.move else { return own.map { ChosenHaul(haul: $0, isNew: false) } }
-        return ChosenHaul(haul: collection.haul(move.haul.id) ?? move.haul, isNew: move.isNew)
-    }
-
     var body: some View {
         let today = collection.today
         VStack(alignment: .leading, spacing: 10) {
@@ -32,7 +22,7 @@ struct MoveHaulField: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 row(today: today)
-                if let note = edit.haulNote(from: own, today: today) {
+                if let note = edit.haulNote(today: today) {
                     // Reads it out again if it changes.
                     HaulNoteView(note: note).id(note)
                 }
@@ -46,7 +36,8 @@ struct MoveHaulField: View {
     }
 
     private func row(today: HaulDate) -> some View {
-        Button {
+        let shown = edit.shownHaul
+        return Button {
             isTyping.wrappedValue = false
             isChoosing = true
         } label: {

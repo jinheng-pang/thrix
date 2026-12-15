@@ -51,8 +51,14 @@ export function unsaved<T extends Pick<NewItem, "id">>(items: T[], before: Saved
 const MAX_WRITES = 100;
 
 /**
- * A haul's items in groups small enough to delete together: each item, the records of the
- * batches they're from, the haul and its place are a write each.
+ * Writes kept for hauls and places when items are deleted together: the haul and its place,
+ * and the same for each of up to four hauls that other phones move some to meanwhile.
+ */
+const HAUL_WRITES = 10;
+
+/**
+ * A haul's items in groups small enough to delete together: each item and the records of the
+ * batches they're from are a write each, with room left for hauls and places.
  */
 export function deletableTogether(items: Item[]): Item[][] {
   const groups: Item[][] = [];
@@ -63,7 +69,7 @@ export function deletableTogether(items: Item[]): Item[][] {
     const more = batch.length + 1;
     if (writes + more > MAX_WRITES) {
       groups.push([]);
-      writes = 2;
+      writes = HAUL_WRITES;
     }
     groups.at(-1)!.push(...batch);
     writes += more;
@@ -511,14 +517,14 @@ export class Items {
    */
   private async countWrites(account: string, changes: HaulChange[], sent?: NewPlace) {
     // A place can lose one haul and get another at once, and can only be written once.
-    const joined = new Map<string, number>();
+    const haulsAdded = new Map<string, number>();
     for (const { before, after } of changes) {
       const by = !before ? 1 : after.itemCount <= 0 ? -1 : 0;
-      if (after.place !== undefined) joined.set(after.place, (joined.get(after.place) ?? 0) + by);
+      if (after.place !== undefined) haulsAdded.set(after.place, (haulsAdded.get(after.place) ?? 0) + by);
     }
     const writes = changes.map(({ before, after }) => this.countWrite(account, after, before));
     const places: Place[] = [];
-    for (const [id, by] of joined) {
+    for (const [id, by] of haulsAdded) {
       if (by === 0) continue;
       const before = await this.place(account, id);
       const after = before

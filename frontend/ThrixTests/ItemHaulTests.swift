@@ -65,6 +65,14 @@ struct ItemHaulTests {
                 == [.item(other), .haul(other.haul), .item(item)])
     }
 
+    @Test func theSameItemIsntLeftTwiceInARow() {
+        // Item, its haul, then the same item again from the haul's page.
+        let pages = [Page.item(item), .haul(item.haul), .item(item)]
+
+        #expect(pages.removing(haul: item.haul) == [.item(item)])
+        #expect([.haul(other.haul)] + pages.removing(haul: item.haul) == [.haul(other.haul), .item(item)])
+    }
+
     // MARK: Deleting an item further down
 
     @Test func deletingAnItemTakesOutItsEarlierPageToo() {

@@ -852,6 +852,24 @@ struct CollectionTests {
         #expect(collection.item(item.id)?.haulName == "Vinted")
     }
 
+    @Test func savingABatchAgainLeavesAMovedItemInItsNewHaul() async throws {
+        store.items = [saved(daysAgo: 1)]
+        let collection = open()
+        await collection.load()
+        let sent = try batch(2)
+        let vinted = haul("Vinted", day: 10)
+        store.hauls.append(vinted)
+        // An earlier try worked without this phone hearing, and another phone moved one.
+        store.movedSince = [sent.items[0].id: vinted.id]
+
+        try await collection.save(sent) { _, _ in }
+        for _ in 0..<100 where collection.haul(vinted.id) == nil { await Task.yield() }
+
+        #expect(collection.item(sent.items[0].id)?.haul == vinted.id)
+        #expect(collection.item(sent.items[1].id)?.haul == sent.haul.haul.id)
+        #expect(collection.haul(vinted.id) == vinted.counting(1))
+    }
+
     @Test func itemsMovedOnAnotherPhoneStayWhenTheirOldHaulTurnsOutToBeGone() async throws {
         let vinted = haul("Vinted", day: 10)
         store.hauls.append(vinted)
@@ -1441,6 +1459,9 @@ private final class FakeItemStore {
         return photo
     }
 
+    /// Items of the next batch that are in another haul by now, as when it's a retry.
+    var movedSince: [UUID: UUID] = [:]
+
     /// Keeps the batch, as AWS would, logged an hour after the newest item.
     func save(_ batch: BatchToSave, progress: (Int, Int) -> Void) async throws -> BatchSaved {
         beforeAnswering?()
@@ -1455,10 +1476,12 @@ private final class FakeItemStore {
         let loggedAt = (items.map(\.loggedAt).max() ?? .now).addingTimeInterval(3600)
         items += batch.items.enumerated().map { position, item in
             SavedItem(
-                id: item.id, batch: batch.id, haul: haul.id, loggedAt: loggedAt, position: position,
+                id: item.id, batch: batch.id, haul: movedSince[item.id] ?? haul.id, loggedAt: loggedAt,
+                position: position,
                 mainPhoto: item.mainPhoto.id, smallPhoto: nil, extraPhotos: [], notes: item.notes)
         }
-        return BatchSaved(loggedAt: loggedAt, haul: listedHauls.first { $0.id == haul.id }!)
+        return BatchSaved(
+            loggedAt: loggedAt, haul: listedHauls.first { $0.id == haul.id }!, itemHauls: movedSince)
     }
 }
 

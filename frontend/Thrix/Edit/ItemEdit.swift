@@ -35,16 +35,29 @@ final class ItemEdit {
     private(set) var move: ChosenHaul?
     /// Whether the haul it was moving to turned out to be removed when it was saved.
     private var haulWasRemoved = false
+    /// Whether saving a move failed. It may have worked with only its answer lost.
+    private var mayHaveMoved = false
+    /// The hauls as they were when saving began. Once it's saved the collection has moved
+    /// the item, while the page is still closing.
+    private var haulsAtSave: Hauls?
+
+    /// The item's haul and the one it would be in, as the collection has them.
+    private struct Hauls {
+        let own: Haul?
+        let shown: ChosenHaul?
+    }
 
     private var isSaving = false
     private var saveProblem: SaveFailure?
     let deletion: Deletion
 
+    private let findHaul: @MainActor (UUID) -> Haul?
     private let steps: PhotoSteps
     private let saveEdit: @MainActor (EditToSave) async throws -> ItemCollection.Edited
 
     init(
         item: Item,
+        findHaul: @escaping @MainActor (UUID) -> Haul?,
         loadPick: @escaping (PhotosPickerItem) async throws -> LoadedPhoto,
         checkPhoto: @escaping (LoadedPhoto, _ problems: [PhotoProblem]) async throws -> PhotoProblem?,
         save: @escaping @MainActor (EditToSave) async throws -> ItemCollection.Edited,
@@ -53,6 +66,7 @@ final class ItemEdit {
         self.item = item
         extraPhotos = item.extraPhotos.map { .kept($0) }
         notes = item.notes
+        self.findHaul = findHaul
         steps = PhotoSteps(load: loadPick, check: checkPhoto)
         saveEdit = save
         deletion = Deletion(of: .item, run: delete)
@@ -109,7 +123,18 @@ final class ItemEdit {
     var chosenHaul: UUID { move?.haul.id ?? item.haul }
 
     /// The new haul made for it, while that's the one chosen.
-    var newHaul: Haul? { move?.isNew == true ? move?.haul : nil }
+    var newHaul: Haul? { move?.newHaul }
+
+    private var hauls: Hauls {
+        if let haulsAtSave { return haulsAtSave }
+        let own = findHaul(item.haul)
+        guard let move else { return Hauls(own: own, shown: own.map { ChosenHaul(haul: $0, isNew: false) }) }
+        return Hauls(own: own, shown: ChosenHaul(haul: findHaul(move.haul.id) ?? move.haul, isNew: move.isNew))
+    }
+
+    /// The haul it would be in once saved, with its count as saved, without the move. Nil if
+    /// it stays in its own and the phone doesn't have that.
+    var shownHaul: ChosenHaul? { hauls.shown }
 
     /// Moves it to a haul that's already saved, or with its own haul, leaves it there. A new
     /// haul made before is dropped, unless that's the one picked again.
@@ -126,11 +151,10 @@ final class ItemEdit {
         haulWasRemoved = false
     }
 
-    /// What to say under the haul, if anything. `own` is the haul it's in as the collection
-    /// has it now, if it does.
-    func haulNote(from own: Haul?, today: HaulDate) -> HaulNote? {
+    /// What to say under the haul, if anything.
+    func haulNote(today: HaulDate) -> HaulNote? {
         if haulWasRemoved { return .removed }
-        guard move != nil, let own else { return nil }
+        guard move != nil, let own = hauls.own else { return nil }
         return own.itemCount <= 1 ? .removes(own.name) : .movingFrom("\(own.name) · \(own.date.label(today: today))")
     }
 
@@ -166,7 +190,8 @@ final class ItemEdit {
                 case .new(let new): new.loaded.map { .new(BatchToSave.Photo(id: new.id, file: $0.original)) }
                 }
             },
-            notes: notes, haul: move)
+            notes: notes, haul: move ?? (mayHaveMoved ? shownHaul : nil))
+        haulsAtSave = hauls
         isSaving = true
         do {
             // Stays locked after this, as the page is about to close.
@@ -177,11 +202,15 @@ final class ItemEdit {
         } catch ItemStorage.Refusal.haulRemoved {
             move = nil
             haulWasRemoved = true
+            mayHaveMoved = false
             saveProblem = nil
+            haulsAtSave = nil
             isSaving = false
             return .failed
         } catch {
+            if move != nil { mayHaveMoved = true }
             saveProblem = SaveFailure(error)
+            haulsAtSave = nil
             isSaving = false
             return .failed
         }
@@ -201,7 +230,7 @@ enum HaulNote: Hashable {
         switch self {
         case .movingFrom(let haul): "Moving from \(haul)"
         case .removes(let name): name + Self.willBeRemoved
-        case .removed: "This haul was removed. Choose another one."
+        case .removed: ChosenHaul.removedMessage
         }
     }
 

@@ -200,7 +200,7 @@ final class Batch {
     }
 
     /// The new haul made for it, while that's the one chosen.
-    var newHaul: Haul? { haul?.isNew == true ? haul?.haul : nil }
+    var newHaul: Haul? { haul?.newHaul }
 
     /// Saves every item, or none of them. Returns whether it worked.
     func save() async -> Bool {

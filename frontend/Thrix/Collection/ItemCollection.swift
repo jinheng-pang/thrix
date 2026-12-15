@@ -175,13 +175,13 @@ final class ItemCollection {
             result = try await saveItems(batch, progress)
         } catch ItemStorage.Refusal.haulRemoved {
             // So it's gone from the haul sheet too.
-            Task { await load() }
+            loadAfresh()
             throw ItemStorage.Refusal.haulRemoved
         }
         let new = batch.items.enumerated().map { position, item in
             SavedItem(
-                id: item.id, batch: batch.id, haul: result.haul.id, loggedAt: result.loggedAt,
-                position: position,
+                id: item.id, batch: batch.id, haul: result.itemHauls[item.id] ?? result.haul.id,
+                loggedAt: result.loggedAt, position: position,
                 mainPhoto: item.mainPhoto.id, smallPhoto: nil,
                 extraPhotos: item.extraPhotos.map(\.id), notes: item.notes)
         }
@@ -195,6 +195,8 @@ final class ItemCollection {
         take(all, knowing: [result.haul])
         // What's on AWS comes with them.
         if !hadLoaded { await load() }
+        // Moved since an earlier try, to a haul this phone hasn't heard of.
+        if new.contains(where: { haul($0.haul) == nil }) { loadAfresh() }
     }
 
     // MARK: Hauls

@@ -29,7 +29,7 @@ struct EditItemPage: View {
         self.onDeleted = onDeleted
         self.onGone = onGone
         _edit = State(initialValue: ItemEdit(
-            item: item, loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check,
+            item: item, findHaul: collection.haul, loadPick: LoadedPhoto.load, checkPhoto: LoadedPhoto.check,
             save: { try await collection.edit(item, to: $0) },
             delete: { try await collection.delete(item) }))
     }

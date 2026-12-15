@@ -151,6 +151,20 @@ struct ItemStorageTests {
         #expect(try await storage.collection().hauls == [first.haul])
     }
 
+    @Test func savingAgainSaysWhichItemsHaveMovedSince() async throws {
+        let batch = try coatAndScarf()
+        let first = try await storage.save(batch) { _, _ in }
+        let new = ChosenHaul.new(named: "Depop")
+        let coat = batch.items[0], scarf = batch.items[1]
+        _ = try await storage.edit(
+            coat.id, to: EditToSave(extraPhotos: [.kept(coat.extraPhotos[0].id)], notes: "", haul: new))
+
+        let again = try await storage.save(batch) { _, _ in }
+
+        #expect(first.itemHauls == [coat.id: first.haul.id, scarf.id: first.haul.id])
+        #expect(again.itemHauls == [coat.id: new.haul.id, scarf.id: first.haul.id])
+    }
+
     @Test func saysWhenTheHaulWasRemoved() async throws {
         let first = try await storage.save(try coatAndScarf()) { _, _ in }
         for item in try await storage.collection().items { try await storage.delete(item.id) }

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// One item: its photos, the haul it's in, when it was logged, and its notes. Opens straight away from the
-/// phone's copy, then loads the photos full size and quietly takes on changes from AWS.
+/// One item: its photos, the haul it's in, when it was logged, and its notes. Opens straight
+/// away from the phone's copy, then loads the photos full size and quietly takes on changes
+/// from AWS.
 struct ItemPage: View {
     let collection: ItemCollection
     /// The item as it was when it was tapped.
@@ -146,8 +147,8 @@ struct ItemPage: View {
                 haulBeforeEditing = item.haul
                 isEditing = true
             }
-                .buttonStyle(PlainPillButtonStyle(font: .label, height: 46, border: .black.opacity(0.06)))
-                .fixedSize()
+            .buttonStyle(PlainPillButtonStyle(font: .label, height: 46, border: .black.opacity(0.06)))
+            .fixedSize()
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)

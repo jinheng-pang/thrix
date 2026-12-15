@@ -27,9 +27,15 @@ extension [Page] {
         dropLast().last == .haul(id) ? dropLast() : self + [.haul(id)]
     }
 
-    /// Takes out the page of a haul that went when its last item was moved out of it.
+    /// Takes out the page of a haul that went when its last item was moved out of it. That
+    /// can leave two pages of the same item in a row, so the one underneath goes too.
     func removing(haul id: UUID) -> [Page] {
-        filter { $0 != .haul(id) }
+        filter { $0 != .haul(id) }.reduce(into: []) { pages, page in
+            if case .item(let item) = page, case .item(let below)? = pages.last, below.id == item.id {
+                pages.removeLast()
+            }
+            pages.append(page)
+        }
     }
 
     /// Back to the page below the item. A haul page goes too if its last item was deleted,

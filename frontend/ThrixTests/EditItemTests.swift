@@ -20,7 +20,8 @@ struct EditItemTests {
             id: UUID(), batch: UUID(), haul: UUID(), mainPhoto: UUID(), extraPhotos: [back, cuff], notes: "Wool",
             loggedAt: .now)
         edit = ItemEdit(
-            item: item, loadPick: library.load, checkPhoto: check.check,
+            item: item, findHaul: { [store] in store.hauls[$0] }, loadPick: library.load,
+            checkPhoto: check.check,
             save: store.save, delete: store.delete)
     }
 
@@ -188,10 +189,58 @@ struct EditItemTests {
     private let vinted = Haul(
         id: UUID(), name: "Vinted", date: HaulDate(year: 2026, month: 12, day: 10), itemCount: 1)
 
+    /// What it says under the haul when the collection has the item's own haul like this.
+    private func note(from own: Haul?) -> HaulNote? {
+        store.hauls[item.haul] = own
+        return edit.haulNote(today: today)
+    }
+
+    @Test func showsTheHaulItWouldBeInAsTheCollectionHasItNow() {
+        #expect(edit.shownHaul == nil)
+        store.hauls[item.haul] = market
+        #expect(edit.shownHaul == .saved(market))
+
+        // Its count is as saved, without the move.
+        store.hauls[vinted.id] = vinted.with(itemCount: 4)
+        edit.choose(vinted)
+        #expect(edit.shownHaul == .saved(vinted.with(itemCount: 4)))
+
+        edit.makeHaul(.named("Depop"), on: today)
+        #expect(edit.shownHaul == edit.move)
+    }
+
+    @Test func whatItSaysAboutTheHaulStaysPutOnceItsSaved() async {
+        store.hauls = [item.haul: market, vinted.id: vinted]
+        edit.choose(vinted)
+
+        #expect(await edit.save() == .saved)
+        // The collection has moved it by now, while the page is still closing.
+        store.hauls = [item.haul: market.with(itemCount: 1), vinted.id: vinted.with(itemCount: 2)]
+
+        #expect(edit.haulNote(today: today) == .movingFrom("Savers Brunswick · Yesterday"))
+        #expect(edit.shownHaul == .saved(vinted))
+    }
+
+    @Test func pickingItsOwnHaulAfterAFailedMoveAsksForItBack() async {
+        // The move may have been saved, with only its answer lost.
+        store.hauls[item.haul] = market
+        edit.choose(vinted)
+        store.failure = URLError(.networkConnectionLost)
+        #expect(await edit.save() == .failed)
+        store.failure = nil
+
+        edit.choose(market)
+        #expect(!edit.hasChanges)
+        edit.notes = "Wool, $8"
+        #expect(await edit.save() == .saved)
+
+        #expect(store.saved.first?.haul == .saved(market))
+    }
+
     @Test func staysInItsHaulWithNothingToSay() async {
         #expect(edit.chosenHaul == item.haul)
         #expect(edit.move == nil)
-        #expect(edit.haulNote(from: market, today: today) == nil)
+        #expect(note(from: market) == nil)
 
         edit.notes = "Wool, $8"
         #expect(await edit.save() == .saved)
@@ -205,7 +254,7 @@ struct EditItemTests {
         #expect(edit.chosenHaul == vinted.id)
         #expect(edit.hasChanges)
         #expect(edit.nextStep == .save)
-        #expect(edit.haulNote(from: market, today: today) == .movingFrom("Savers Brunswick · Yesterday"))
+        #expect(note(from: market) == .movingFrom("Savers Brunswick · Yesterday"))
         #expect(HaulNote.movingFrom("Savers Brunswick · Yesterday").text == "Moving from Savers Brunswick · Yesterday")
         #expect(store.saved.isEmpty)
 
@@ -220,7 +269,7 @@ struct EditItemTests {
         edit.choose(market)
 
         #expect(edit.chosenHaul == item.haul)
-        #expect(edit.haulNote(from: market, today: today) == nil)
+        #expect(note(from: market) == nil)
         #expect(!edit.hasChanges)
         #expect(edit.nextStep == .unchanged)
 
@@ -233,7 +282,7 @@ struct EditItemTests {
     @Test func movingTheLastItemOutWarnsThatItsHaulGoes() {
         edit.choose(vinted)
 
-        let note = edit.haulNote(from: market.with(itemCount: 1), today: today)
+        let note = note(from: market.with(itemCount: 1))
 
         #expect(note == .removes("Savers Brunswick"))
         #expect(note?.text == "Savers Brunswick has no other items, so it will be removed when you save.")
@@ -262,11 +311,11 @@ struct EditItemTests {
     }
 
     @Test func withItsHaulMissingFromThePhonePickingOneStillMovesIt() {
-        #expect(edit.haulNote(from: nil, today: today) == nil)
+        #expect(note(from: nil) == nil)
 
         edit.choose(vinted)
 
-        #expect(edit.haulNote(from: nil, today: today) == nil)
+        #expect(note(from: nil) == nil)
         #expect(edit.nextStep == .save)
     }
 
@@ -278,14 +327,14 @@ struct EditItemTests {
         #expect(await edit.save() == .failed)
 
         #expect(edit.chosenHaul == item.haul)
-        #expect(edit.haulNote(from: market, today: today) == .removed)
+        #expect(note(from: market) == .removed)
         #expect(HaulNote.removed.text == "This haul was removed. Choose another one.")
         #expect(edit.notes == "Wool, $8")
         #expect(edit.nextStep == .save)
 
         store.failure = nil
         edit.choose(Haul(id: UUID(), name: "Depop", date: today, itemCount: 3))
-        #expect(edit.haulNote(from: market, today: today) == .movingFrom("Savers Brunswick · Yesterday"))
+        #expect(note(from: market) == .movingFrom("Savers Brunswick · Yesterday"))
     }
 
     @Test func aHaulRemovedMeanwhileWithNoOtherChangesLeavesNothingToSave() async {
@@ -295,10 +344,10 @@ struct EditItemTests {
         #expect(await edit.save() == .failed)
 
         #expect(edit.nextStep == .unchanged)
-        #expect(edit.haulNote(from: market, today: today) == .removed)
+        #expect(note(from: market) == .removed)
         // Picking its own haul settles it too.
         edit.choose(market)
-        #expect(edit.haulNote(from: market, today: today) == nil)
+        #expect(note(from: market) == nil)
     }
 
     @Test func aMoveThatFailsOfflineIsKeptToTryAgain() async {
@@ -367,6 +416,8 @@ struct EditItemTests {
 private final class FakeEditStore {
     private(set) var saved: [EditToSave] = []
     private(set) var deletes = 0
+    /// The collection's hauls, by ID.
+    var hauls: [UUID: Haul] = [:]
     var result = ItemCollection.Edited.saved
     var failure: Error?
     /// Saves and deletes wait until `answer(with:)`; a delete takes any success.

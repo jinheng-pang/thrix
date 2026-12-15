@@ -61,7 +61,11 @@ struct ItemStorage {
         let reply = try await backend.call("PUT", path, json: body)
         try check(reply, expecting: [200, 201])
         struct Saved: Decodable {
-            struct Item: Decodable { let loggedAt: Date }
+            struct Item: Decodable {
+                let id: UUID
+                let haul: UUID
+                let loggedAt: Date
+            }
             let items: [Item]
             /// Not there if every item it saved has been deleted since.
             let haul: HaulRecord?
@@ -73,7 +77,8 @@ struct ItemStorage {
         let places = [saved.place, chosen.place].compactMap { $0 }
         return BatchSaved(
             loggedAt: saved.items.first?.loggedAt ?? .now,
-            haul: saved.haul?.haul(places: places) ?? chosen.with(itemCount: 0))
+            haul: saved.haul?.haul(places: places) ?? chosen.with(itemCount: 0),
+            itemHauls: Dictionary(saved.items.map { ($0.id, $0.haul) }) { $1 })
     }
 
     /// Every item in the account's collection, in no particular order, and every haul, each
@@ -131,6 +136,7 @@ struct ItemStorage {
             let hauls: [HaulRecord]
             let places: [Place]
         }
+        // Missing from a backend that can't move items yet, and the edit is saved either way.
         if let saved = try? JSONDecoder().decode(Saved.self, from: reply.data) {
             edited.haul = saved.hauls.first?.haul(places: saved.places)
         }
@@ -262,8 +268,10 @@ struct ItemStorage {
 struct BatchSaved: Equatable, Sendable {
     /// When it was first saved, the same on every try.
     let loggedAt: Date
-    /// The haul its items are in, as it is now.
+    /// The haul it went in, as it is now.
     let haul: Haul
+    /// The haul each item is in, by item. Saved again, some may have been moved since.
+    var itemHauls: [UUID: UUID] = [:]
 }
 
 /// The whole collection as AWS has it.
